@@ -350,7 +350,7 @@ watch(() => route.params.slug, loadProduct)
       >
         <div class="grid min-w-0 gap-3 md:sticky md:top-40">
           <div
-            class="relative aspect-[4/3] overflow-hidden rounded-2xl border border-line bg-white sm:aspect-square"
+            class="relative aspect-[4/3] overflow-hidden rounded-2xl border border-line bg-accent-soft sm:aspect-square"
           >
             <Badge v-if="price.discounted" variant="sale" class="absolute left-4 top-4 z-10"
               >−{{ Math.round(((price.original - price.current) / price.original) * 100) }}%</Badge
@@ -383,7 +383,7 @@ watch(() => route.params.slug, loadProduct)
             <button
               v-if="imageAvailable"
               type="button"
-              class="absolute right-3 bottom-3 flex size-11 cursor-zoom-in items-center justify-center rounded-full bg-paper hover:bg-white focus-visible:outline-2 focus-visible:outline-accent"
+              class="absolute right-3 bottom-3 flex size-11 cursor-zoom-in items-center justify-center rounded-full bg-paper hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-accent"
               :aria-label="t('productDetail.zoom')"
               @click="galleryDialog.showModal()"
             >
@@ -417,7 +417,7 @@ watch(() => route.params.slug, loadProduct)
               v-for="(image, index) in images"
               :key="`${imageUrl(image)}-${index}`"
               type="button"
-              class="flex size-16 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border bg-white p-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:size-[4.5rem]"
+              class="flex size-16 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border bg-paper p-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:size-[4.5rem]"
               :class="
                 index === selectedImage
                   ? 'border-accent ring-1 ring-accent'
@@ -438,11 +438,11 @@ watch(() => route.params.slug, loadProduct)
             </button>
           </div>
         </div>
-        <div class="min-w-0 bg-white md:rounded-2xl md:border md:border-line md:p-6 lg:p-8">
+        <div class="min-w-0 bg-paper md:rounded-2xl md:border md:border-line md:p-6 lg:p-8">
           <Badge
             v-if="product.is_best_seller"
             variant="outline"
-            class="mb-3 rounded-full border-accent bg-white px-3 py-1 text-accent"
+            class="mb-3 rounded-full border-accent bg-paper px-3 py-1 text-accent"
             >{{ t('products.bestSeller') }}</Badge
           >
           <h1
@@ -585,7 +585,7 @@ watch(() => route.params.slug, loadProduct)
                   :key="option.value"
                   :value="option.value"
                   :disabled="!optionAvailable(product, selections, group.key, option.value)"
-                  class="store-detail-option min-h-16 flex-col gap-1 rounded-xl px-3 py-3 text-center hover:border-accent hover:bg-white hover:text-accent data-[state=on]:border-accent data-[state=on]:bg-accent data-[state=on]:text-white"
+                  class="store-detail-option min-h-16 flex-col gap-1 rounded-xl px-3 py-3 text-center hover:border-accent hover:bg-accent-soft hover:text-accent data-[state=on]:border-accent data-[state=on]:bg-accent data-[state=on]:text-white"
                 >
                   <span class="break-words">{{ option.label }}</span>
                   <span v-if="group.key === 'variant'" class="text-xs font-medium">{{
@@ -665,7 +665,7 @@ watch(() => route.params.slug, loadProduct)
                 type="button"
                 variant="outline"
                 size="lg"
-                class="h-auto min-h-12 w-full min-w-0 rounded-xl border-accent bg-white px-3 text-sm text-accent whitespace-normal hover:bg-accent hover:text-white"
+                class="h-auto min-h-12 w-full min-w-0 rounded-xl border-accent bg-paper px-3 text-sm text-accent whitespace-normal hover:bg-accent hover:text-white"
                 :disabled="
                   purchasing || !availableVariants.length || (!!selectedVariant && !purchasable)
                 "
@@ -678,7 +678,7 @@ watch(() => route.params.slug, loadProduct)
           <p
             v-if="feedback"
             id="purchase-feedback"
-            class="mt-4 flex items-start gap-2 rounded-xl border border-accent bg-white px-3 py-3 text-sm leading-relaxed text-accent"
+            class="mt-4 flex items-start gap-2 rounded-xl border border-accent bg-paper px-3 py-3 text-sm leading-relaxed text-accent"
             :role="feedbackError ? 'alert' : 'status'"
           >
             <DetailIcon :name="feedbackError ? 'info' : 'check'" class="mt-0.5 size-4 shrink-0" />{{
@@ -745,13 +745,13 @@ watch(() => route.params.slug, loadProduct)
     </template>
     <dialog
       ref="galleryDialog"
-      class="fixed inset-0 m-auto h-[min(90dvh,900px)] w-[min(94vw,1100px)] max-w-none rounded-lg bg-white p-5 backdrop:bg-black/70"
+      class="fixed inset-0 m-auto h-[min(90dvh,900px)] w-[min(94vw,1100px)] max-w-none rounded-lg bg-paper p-5 backdrop:bg-black/70"
       :aria-label="t('productDetail.zoom')"
       @click="$event.target === galleryDialog && galleryDialog.close()"
     >
       <button
         type="button"
-        class="absolute top-3 right-3 flex size-11 items-center justify-center rounded-full border border-line bg-white focus-visible:outline-2 focus-visible:outline-accent"
+        class="absolute top-3 right-3 flex size-11 items-center justify-center rounded-full border border-line bg-paper focus-visible:outline-2 focus-visible:outline-accent"
         :aria-label="t('productDetail.closeZoom')"
         @click="galleryDialog.close()"
       >
@@ -769,16 +769,16 @@ watch(() => route.params.slug, loadProduct)
       >
         <button
           type="button"
-          class="flex size-11 items-center justify-center rounded-full border border-line bg-white"
+          class="flex size-11 items-center justify-center rounded-full border border-line bg-paper"
           :aria-label="t('productDetail.previousImage')"
           @click="chooseImage(selectedImage - 1)"
         >
           <DetailIcon name="chevron" class="size-5 rotate-180" /></button
-        ><span class="rounded-full bg-white px-3 py-1 text-sm tabular-nums"
+        ><span class="rounded-full bg-paper px-3 py-1 text-sm tabular-nums"
           >{{ selectedImage + 1 }} / {{ images.length }}</span
         ><button
           type="button"
-          class="flex size-11 items-center justify-center rounded-full border border-line bg-white"
+          class="flex size-11 items-center justify-center rounded-full border border-line bg-paper"
           :aria-label="t('productDetail.nextImage')"
           @click="chooseImage(selectedImage + 1)"
         >

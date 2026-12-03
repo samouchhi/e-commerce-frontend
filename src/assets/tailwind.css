@@ -4,16 +4,16 @@
 @theme {
   --font-sans: 'Manrope', 'Noto Sans Khmer', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  --color-ink: #292723;
-  --color-muted: #746f68;
-  --color-line: #e8e4de;
+  --color-ink: #111111;
+  --color-muted: #616161;
+  --color-line: #dedede;
   --color-paper: #ffffff;
-  --color-accent: #b43e31;
-  --color-accent-strong: #963126;
-  --color-accent-hover: #963126;
-  --color-accent-deep: #7d2b22;
-  --color-accent-soft: #f2efea;
-  --color-sale: #b43e31;
+  --color-accent: #000000;
+  --color-accent-strong: #292929;
+  --color-accent-hover: var(--color-accent-strong);
+  --color-accent-deep: var(--color-accent-strong);
+  --color-accent-soft: #f4f4f4;
+  --color-sale: var(--color-accent);
   --color-danger: #ae3425;
   --color-danger-strong: #913c29;
   --color-danger-soft: #fff3f0;
@@ -217,7 +217,7 @@
     width: 100%;
     max-width: 28rem;
     border-radius: 1.5rem;
-    box-shadow: 0 12px 40px rgb(41 39 35 / 4%);
+    box-shadow: 0 12px 40px rgb(0 0 0 / 4%);
   }
   .store-auth-card > div:first-child {
     padding-top: 2rem;
@@ -245,7 +245,7 @@
   }
   .store-category-tile:hover {
     border-color: var(--color-accent);
-    box-shadow: 0 4px 18px rgb(125 43 34 / 5%);
+    box-shadow: 0 4px 18px rgb(0 0 0 / 5%);
   }
   .store-category-text {
     grid-template-columns: minmax(0, 1fr);
@@ -256,7 +256,7 @@
     place-items: center;
     overflow: hidden;
     padding: 0.75rem;
-    background: #faf7f5;
+    background: var(--color-accent-soft);
   }
   .store-category-content {
     display: flex;
@@ -275,10 +275,10 @@
     margin-top: 0.5rem;
     border-radius: 50%;
     color: var(--color-accent);
-    background: #fbefed;
+    background: var(--color-accent-soft);
   }
   .store-category-tile:hover .store-category-action {
-    color: white;
+    color: var(--color-paper);
     background: var(--color-accent);
   }
   .store-product-grid {
@@ -301,14 +301,14 @@
   }
   .store-product-card:hover {
     border-color: var(--color-accent);
-    box-shadow: 0 6px 24px rgb(41 39 35 / 5%);
+    box-shadow: 0 6px 24px rgb(0 0 0 / 5%);
   }
   .store-product-image {
     position: relative;
     display: block;
     aspect-ratio: 1;
     padding: 1rem;
-    background: #faf8f6;
+    background: var(--color-accent-soft);
     overflow: hidden;
   }
   .store-product-body {
@@ -471,7 +471,7 @@
   background-image: linear-gradient(
     100deg,
     var(--color-accent-soft) 25%,
-    #ffffff 45%,
+    var(--color-paper) 45%,
     var(--color-accent-soft) 65%
   );
   background-size: 250% 100%;

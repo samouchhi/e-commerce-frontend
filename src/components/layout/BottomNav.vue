@@ -43,7 +43,7 @@ const isActive = (tab) => tab.match(route.path)
 <template>
   <nav
     v-if="route.name !== 'product-detail'"
-    class="hidden max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-15 max-md:grid max-md:grid-cols-4 max-md:items-stretch max-md:border-t max-md:border-line max-md:bg-white/94 max-md:pb-[env(safe-area-inset-bottom)] max-md:shadow-[0_-6px_22px_rgba(0,0,0,0.08)] max-md:backdrop-blur-[14px]"
+    class="hidden max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-15 max-md:grid max-md:grid-cols-4 max-md:items-stretch max-md:border-t max-md:border-line max-md:bg-paper/94 max-md:pb-[env(safe-area-inset-bottom)] max-md:shadow-[0_-6px_22px_rgba(0,0,0,0.08)] max-md:backdrop-blur-[14px]"
     :aria-label="t('nav.more')"
   >
     <RouterLink
