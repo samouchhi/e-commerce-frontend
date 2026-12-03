@@ -122,6 +122,7 @@ export const changePassword = async (credentials) => {
 export const safeReturnPath = (value, fallback = '/checkout') => {
   if (typeof value !== 'string' || /[\\\u0000-\u001f]/.test(value)) return fallback
   const path = value.split(/[?#]/)[0]
+  if (/^\/products\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path)) return value
   return ['/checkout', '/orders', '/change-password', '/', '/products'].includes(path)
     ? value
     : fallback

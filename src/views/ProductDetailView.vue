@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import ProductReviews from '../components/product/ProductReviews.vue'
 import ProductList from '../components/product/ProductList.vue'
 import DetailIcon from '../components/icons/StoreIcon.vue'
 import { Button } from '../components/ui/button'
@@ -730,6 +731,7 @@ watch(() => route.params.slug, loadProduct)
           </TabsContent>
         </Tabs>
       </section>
+      <ProductReviews :key="product.id" :product-id="product.id" />
       <section
         v-if="relatedProducts.length"
         class="mt-12 border-t border-line pt-7 sm:mt-16"

@@ -1,4 +1,5 @@
 <script setup>
+import OrderReviewForm from '../components/product/OrderReviewForm.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { StepperRoot, StepperItem, StepperIndicator, StepperTitle, StepperSeparator } from 'reka-ui'
@@ -22,6 +23,13 @@ import {
   DialogDescription,
   DialogTitle,
 } from '../components/ui/dialog.js'
+
+const reviewItem = ref(null)
+const reviewedProducts = ref(new Set())
+const finishReview = (productId) => {
+  reviewedProducts.value.add(productId)
+  if (reviewItem.value?.product_id === productId) reviewItem.value = null
+}
 
 const orders = ref([])
 const isLoading = ref(true)
@@ -509,6 +517,30 @@ onUnmounted(stopPaymentSession)
                     <span class="text-sm font-semibold text-sale tabular-nums">{{
                       formatPrice(lineTotal(item))
                     }}</span>
+                    <div
+                      v-if="
+                        item.product_id &&
+                        statusValue(order.payment_status) === 'paid' &&
+                        statusValue(order.shipping_status) === 'shipped'
+                      "
+                      class="col-span-2 col-start-2"
+                    >
+                      <p
+                        v-if="item.already_reviewed || reviewedProducts.has(item.product_id)"
+                        role="status"
+                        class="text-sm text-muted"
+                      >
+                        {{ t('reviews.reviewed') }}
+                      </p>
+                      <Button
+                        v-else
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        @click="reviewItem = item"
+                        >{{ t('reviews.write') }}</Button
+                      >
+                    </div>
                   </li>
                 </ul>
                 <Separator class="my-5" />
@@ -550,6 +582,28 @@ onUnmounted(stopPaymentSession)
         </div>
       </TabsContent>
     </Tabs>
+    <Dialog
+      :open="Boolean(reviewItem)"
+      @update:open="
+        (open) => {
+          if (!open) reviewItem = null
+        }
+      "
+    >
+      <DialogContent class="max-h-[90dvh] max-w-md overflow-y-auto">
+        <DialogTitle>{{ t('reviews.write') }}</DialogTitle>
+        <DialogDescription>{{ reviewItem?.name }}</DialogDescription>
+        <OrderReviewForm
+          v-if="reviewItem"
+          :key="reviewItem.product_id"
+          :product-id="reviewItem.product_id"
+          @reviewed="finishReview"
+        />
+        <DialogClose as-child
+          ><Button type="button" variant="outline">{{ t('checkout.close') }}</Button></DialogClose
+        >
+      </DialogContent>
+    </Dialog>
     <Dialog :open="paymentDialogOpen" @update:open="handlePaymentDialogOpen">
       <DialogContent class="max-w-md text-center">
         <div class="grid gap-4">
