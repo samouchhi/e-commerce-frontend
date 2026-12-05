@@ -51,23 +51,13 @@ const heroFallbackDescription = computed(
   () => siteSettings.value.site_description?.trim() || t('store.heroDescription'),
 )
 
-const loadBanners = async () => {
+const loadList = async (fetcher, target, loading) => {
   try {
-    banners.value = await getBanners()
+    target.value = await fetcher()
   } catch {
-    banners.value = []
+    target.value = []
   } finally {
-    bannersLoading.value = false
-  }
-}
-
-const loadCategories = async () => {
-  try {
-    categories.value = await getCategories()
-  } catch {
-    categories.value = []
-  } finally {
-    categoriesLoading.value = false
+    loading.value = false
   }
 }
 
@@ -93,7 +83,7 @@ const loadReviews = async (candidates) => {
   const batches = settled
     .filter((result) => result.status === 'fulfilled')
     .map((result) => result.value)
-  reviews.value = selectHomepageReviews(batches, { limit: 3 })
+  reviews.value = selectHomepageReviews(batches)
 }
 
 const loadProducts = async () => {
@@ -111,8 +101,8 @@ const loadProducts = async () => {
 }
 
 onMounted(() => {
-  void loadBanners()
-  void loadCategories()
+  void loadList(getBanners, banners, bannersLoading)
+  void loadList(getCategories, categories, categoriesLoading)
   void loadProducts()
   void loadSettings()
 })
@@ -121,7 +111,7 @@ onMounted(() => {
 <template>
   <main id="main-content" tabindex="-1" class="store-container pb-14 md:pb-20">
     <!-- 1. Hero -->
-    <section class="mt-4 md:mt-6" :aria-label="t('home.featuredPromotions')">
+    <section class="mt-4 md:mt-6" :aria-label="t('home.heroBanners')">
       <template v-if="bannersLoading">
         <h1 class="sr-only">{{ brandName }}</h1>
         <Skeleton class="aspect-[16/9] w-full rounded-2xl" />
@@ -303,11 +293,11 @@ onMounted(() => {
           </p>
           <div class="mt-6 flex flex-wrap items-center gap-3">
             <Button :as="RouterLink" to="/about">
-              {{ t('home.aboutLink') }}
+              {{ t('home.ourStory') }}
               <StoreIcon name="arrow" class="size-4 shrink-0" />
             </Button>
             <Button :as="RouterLink" to="/products" variant="outline">
-              {{ t('home.browseAll') }}
+              {{ t('home.shopAll') }}
             </Button>
           </div>
         </div>

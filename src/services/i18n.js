@@ -207,6 +207,9 @@ const translations = {
       bestSellers: 'Best Sellers',
       featuredProducts: 'Featured Products',
       browseCategories: 'Browse Categories',
+      heroBanners: 'Hero banners',
+      ourStory: 'Our Story',
+      shopAll: 'Shop All',
       brandEyebrow: 'Our Craft',
       pillars: {
         pureTitle: 'Pure & Natural',
@@ -717,6 +720,9 @@ const translations = {
       bestSellers: 'ផលិតផលលក់ដាច់បំផុត',
       featuredProducts: 'ផលិតផលពិសេស',
       browseCategories: 'មើលតាមប្រភេទ',
+      heroBanners: 'ផ្ទាំងបដាទំព័រដើម',
+      ourStory: 'រឿងរ៉ាវរបស់យើង',
+      shopAll: 'ទិញផលិតផលទាំងអស់',
       brandEyebrow: 'សិល្បៈ និងគុណភាព',
       pillars: {
         pureTitle: 'ធម្មជាតិ និងសុទ្ធ ១០០%',
