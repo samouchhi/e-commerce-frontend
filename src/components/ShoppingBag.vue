@@ -2,17 +2,16 @@
 import StoreIcon from './icons/StoreIcon.vue'
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
+import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent } from 'reka-ui'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from './ui/dialog.js'
 import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogCancel,
-} from './ui/alert-dialog.js'
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from './ui/dropdown-menu.js'
 import { Button } from './ui/button.js'
 import { Separator } from './ui/field.js'
-import { NativeSelect } from './ui/input.js'
 import { Alert, Empty, EmptyTitle, EmptyDescription, Skeleton } from './ui/feedback.js'
 import { Spinner } from './ui/spinner.js'
 import CartRowsSkeleton from './CartRowsSkeleton.vue'
@@ -59,31 +58,28 @@ const stockMessage = (item) =>
   (Number.isFinite(stockFor(item)) && item.quantity >= stockFor(item)
     ? t('cart.onlyAvailable').replace('{stock}', stockFor(item))
     : '')
-let removalReturnFocus
-const requestRemoval = (item) => {
-  removalReturnFocus = document.activeElement
-  emit('remove', item)
-}
-const requestClear = () => {
-  removalReturnFocus = document.activeElement
-  clearRequested.value = true
-}
-const restoreRemovalFocus = (event) => {
-  event.preventDefault()
-  const target = removalReturnFocus?.isConnected
-    ? removalReturnFocus
-    : document.getElementById('bag-close')
-  target?.focus()
+const variantsFor = (item) =>
+  productFor(item)?.variants?.length
+    ? productFor(item).variants
+    : [
+        {
+          id: item.variantId,
+          name: item.variantName,
+          is_active: true,
+          stock_qty: item.stockQty,
+        },
+      ]
+const selectedVariantLabel = (item) => {
+  const current = variantsFor(item).find((variant) => String(variant.id) === String(item.variantId))
+  return optionLabel(productFor(item), current?.name ?? item.variantName)
 }
 const cancelRemoval = () => {
   clearRequested.value = false
   emit('cancelRemoval')
 }
-const confirmRemoval = () => {
-  if (clearRequested.value) {
-    emit('clear')
-    clearRequested.value = false
-  } else emit('confirmRemoval')
+const confirmClear = () => {
+  emit('clear')
+  clearRequested.value = false
 }
 const close = () => {
   cancelRemoval()
@@ -100,30 +96,77 @@ const close = () => {
       @close-auto-focus="emit('closeAutoFocus', $event)"
     >
       <header class="grid shrink-0 gap-2 px-4 pt-4 pb-3 sm:px-5">
-        <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center justify-between gap-3">
           <div class="grid gap-1">
-            <DialogTitle class="m-0 flex items-center gap-3 text-2xl font-semibold tracking-tight"
-              ><span class="store-icon-tile"><StoreIcon name="bag" class="size-5" /></span
-              >{{ t('cart.title') }}</DialogTitle
-            ><DialogDescription class="m-0 text-sm text-muted">{{
+            <DialogTitle class="m-0 flex items-center gap-2.5 text-base font-semibold tracking-tight sm:text-lg"
+              ><span class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"><StoreIcon name="bag" class="size-4" /></span
+              ><span>{{ t('cart.yourItems') }} ({{ count }})</span></DialogTitle
+            ><DialogDescription class="sr-only">{{
               t(count === 1 ? 'cart.itemCount' : 'cart.itemsCount').replace('{count}', count)
             }}</DialogDescription>
           </div>
-          <DialogClose as-child
-            ><Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              class="size-11 shrink-0 rounded-full"
-              id="bag-close"
-              :aria-label="t('cart.closeBag')"
-              ><svg
-                class="fill-none stroke-current stroke-[1.5]"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="m6 6 12 12M6 18 18 6" /></svg></Button
-          ></DialogClose>
+          <div class="flex items-center gap-2">
+            <PopoverRoot v-if="items.length" v-model:open="clearRequested">
+              <PopoverTrigger as-child>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="min-h-9 rounded-full border-sale bg-paper px-3 text-xs font-semibold text-sale hover:bg-sale hover:text-white focus-visible:ring-sale"
+                  :aria-label="t('cart.clearCart')"
+                  :title="t('cart.clearCart')"
+                  :disabled="loading"
+                  ><StoreIcon name="trash" /><span>{{ t('cart.remove') }}</span></Button
+                >
+              </PopoverTrigger>
+              <PopoverPortal>
+                <PopoverContent
+                  side="bottom"
+                  align="end"
+                  :side-offset="8"
+                  :collision-padding="12"
+                  class="z-[60] w-64 rounded-2xl border border-line bg-paper p-3.5 text-ink shadow-[0_14px_36px_rgba(17,17,17,0.16)] focus:outline-none"
+                >
+                  <p class="m-0 text-sm font-semibold text-ink">{{ t('cart.clearTitle') }}</p>
+                  <p class="mt-1 mb-3 text-xs leading-relaxed text-muted">
+                    {{ t('cart.clearDescription') }}
+                  </p>
+                  <div class="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      class="min-h-8 rounded-full px-3 text-xs"
+                      @click="clearRequested = false"
+                      >{{ t('cart.cancel') }}</Button
+                    >
+                    <Button
+                      type="button"
+                      size="sm"
+                      class="min-h-8 rounded-full bg-sale px-3 text-xs text-white hover:bg-red-700"
+                      @click="confirmClear"
+                      >{{ t('cart.remove') }}</Button
+                    >
+                  </div>
+                </PopoverContent>
+              </PopoverPortal>
+            </PopoverRoot>
+            <DialogClose as-child
+              ><Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="size-10 shrink-0 rounded-full"
+                id="bag-close"
+                :aria-label="t('cart.closeBag')"
+                ><svg
+                  class="fill-none stroke-current stroke-[1.5]"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path d="m6 6 12 12M6 18 18 6" /></svg></Button
+            ></DialogClose>
+          </div>
         </div>
         <Alert v-if="error" variant="error"
           ><div class="flex flex-wrap items-center justify-between gap-3">
@@ -147,23 +190,6 @@ const close = () => {
             }}
           </p></Alert
         >
-        <div v-if="items.length || loading" class="flex items-center justify-between gap-3">
-          <span class="text-sm text-muted">{{ t('cart.itemsLabel') }}</span
-          ><Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            class="rounded-full"
-            v-if="items.length"
-            :aria-label="t('cart.clearCart')"
-            :title="t('cart.clearCart')"
-            :disabled="loading"
-            @click="requestClear"
-            ><StoreIcon name="trash" /><span class="sr-only">{{
-              t('cart.clearCart')
-            }}</span></Button
-          >
-        </div>
       </header>
       <Separator />
       <div
@@ -210,59 +236,116 @@ const close = () => {
                   <strong class="min-w-0 text-base font-semibold leading-snug wrap-anywhere">{{
                     item.productName
                   }}</strong
-                  ><Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    class="-mt-2 -mr-2 size-11 shrink-0 rounded-full"
-                    :aria-label="`${t('cart.removeFromBag')}: ${item.productName}`"
-                    :disabled="loading"
-                    @click="requestRemoval(item)"
-                    ><svg
-                      class="fill-none stroke-current stroke-[1.5]"
-                      viewBox="0 0 24 24"
-                      aria-hidden="true"
-                    >
-                      <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6" /></svg
-                  ></Button>
+                  ><PopoverRoot
+                    :open="pendingRemoval?.variantId === item.variantId"
+                    @update:open="$event ? emit('remove', item) : emit('cancelRemoval')"
+                  >
+                    <PopoverTrigger as-child>
+                      <Button
+                        type="button"
+                        size="icon"
+                        class="size-9 shrink-0 rounded-full bg-sale text-white hover:bg-red-700 focus-visible:ring-sale"
+                        :aria-label="`${t('cart.removeFromBag')}: ${item.productName}`"
+                        :disabled="loading"
+                        ><svg
+                          class="fill-none stroke-current stroke-[1.5]"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                        >
+                          <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6" /></svg
+                      ></Button>
+                    </PopoverTrigger>
+                    <PopoverPortal>
+                      <PopoverContent
+                        side="bottom"
+                        align="end"
+                        :side-offset="8"
+                        :collision-padding="12"
+                        class="z-[60] w-64 rounded-2xl border border-line bg-paper p-3.5 text-ink shadow-[0_14px_36px_rgba(17,17,17,0.16)] focus:outline-none"
+                      >
+                        <p class="m-0 text-sm font-semibold text-ink">
+                          {{ t('cart.removeTitle') }}
+                        </p>
+                        <p class="mt-1 mb-3 text-xs leading-relaxed text-muted">
+                          {{ t('cart.removeDescription') }}
+                        </p>
+                        <div class="flex items-center justify-end gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            class="min-h-8 rounded-full px-3 text-xs"
+                            @click="emit('cancelRemoval')"
+                            >{{ t('cart.cancel') }}</Button
+                          >
+                          <Button
+                            type="button"
+                            size="sm"
+                            class="min-h-8 rounded-full bg-sale px-3 text-xs text-white hover:bg-red-700"
+                            @click="emit('confirmRemoval')"
+                            >{{ t('cart.remove') }}</Button
+                          >
+                        </div>
+                      </PopoverContent>
+                    </PopoverPortal>
+                  </PopoverRoot>
                 </div>
                 <p v-if="item.unavailable" class="m-0 text-sm text-danger" role="alert">
                   {{ t('cart.productUnavailable') }}
                 </p>
-                <NativeSelect
-                  v-if="!item.unavailable"
-                  :model-value="String(item.variantId)"
-                  :aria-label="`${t('checkout.productOption')}: ${item.productName}`"
-                  class="min-h-11 py-2"
-                  :disabled="loading"
-                  @update:model-value="emit('variant', item, $event)"
-                  ><option
-                    v-for="variant in productFor(item)?.variants || [
-                      {
-                        id: item.variantId,
-                        name: item.variantName,
-                        is_active: true,
-                        stock_qty: item.stockQty,
-                      },
-                    ]"
-                    :key="variant.id"
-                    :value="String(variant.id)"
-                    :disabled="!variant.is_active || Number(variant.stock_qty) <= 0"
+                <DropdownMenu v-if="!item.unavailable">
+                  <DropdownMenuTrigger as-child>
+                    <button
+                      type="button"
+                      :disabled="loading"
+                      :aria-label="`${t('checkout.productOption')}: ${item.productName}`"
+                      class="inline-flex w-fit max-w-full cursor-pointer items-center justify-between gap-2.5 rounded-full border border-line bg-accent-soft/70 px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink/40 hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span class="truncate">{{ selectedVariantLabel(item) }}</span>
+                      <StoreIcon name="down" class="size-3.5 shrink-0 text-muted" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    :side-offset="6"
+                    class="z-[60] w-56 rounded-2xl p-1.5"
                   >
-                    {{ optionLabel(productFor(item), variant.name)
-                    }}{{ Number(variant.stock_qty) <= 0 ? ` (${t('cart.outOfStock')})` : '' }}
-                  </option></NativeSelect
-                >
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                  <div
-                    v-if="!item.unavailable"
-                    class="flex items-center rounded-md border border-line"
-                  >
+                    <DropdownMenuItem
+                      v-for="variant in variantsFor(item)"
+                      :key="variant.id"
+                      :disabled="!variant.is_active || Number(variant.stock_qty) <= 0"
+                      class="min-h-9 justify-between rounded-xl px-3 text-xs font-medium"
+                      :class="
+                        String(variant.id) === String(item.variantId)
+                          ? 'bg-accent-soft font-semibold text-ink'
+                          : 'text-muted hover:text-ink'
+                      "
+                      @select="
+                        String(variant.id) !== String(item.variantId) &&
+                        emit('variant', item, String(variant.id))
+                      "
+                    >
+                      <span class="truncate"
+                        >{{ optionLabel(productFor(item), variant.name)
+                        }}{{
+                          Number(variant.stock_qty) <= 0 ? ` (${t('cart.outOfStock')})` : ''
+                        }}</span
+                      >
+                      <StoreIcon
+                        v-if="String(variant.id) === String(item.variantId)"
+                        name="check"
+                        class="size-3.5 shrink-0 text-ink"
+                      />
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                  <div v-if="!item.unavailable" class="flex items-center gap-2">
                     <Button
                       type="button"
-                      variant="ghost"
+                      variant="outline"
                       size="icon"
-                      class="size-11 rounded-md"
+                      class="size-9 rounded-full border-line"
                       :aria-label="`${t('cart.decreaseQuantity')}: ${item.productName}, ${item.variantName}`"
                       :disabled="loading || item.quantity <= 1"
                       @click="emit('quantity', item, item.quantity - 1)"
@@ -273,14 +356,14 @@ const close = () => {
                       >
                         <path d="M5 12h14" /></svg></Button
                     ><span
-                      class="min-w-8 text-center text-sm font-semibold tabular-nums"
+                      class="min-w-6 text-center text-sm font-semibold tabular-nums"
                       aria-live="polite"
                       >{{ item.quantity }}</span
                     ><Button
                       type="button"
-                      variant="ghost"
+                      variant="outline"
                       size="icon"
-                      class="size-11 rounded-md"
+                      class="size-9 rounded-full border-line"
                       :aria-label="`${t('cart.increaseQuantity')}: ${item.productName}, ${item.variantName}`"
                       :disabled="loading || item.quantity >= stockFor(item)"
                       @click="emit('quantity', item, item.quantity + 1)"
@@ -316,77 +399,52 @@ const close = () => {
       </div>
       <footer
         v-if="items.length"
-        class="grid shrink-0 gap-2 border-t border-line bg-paper px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5"
+        class="grid shrink-0 gap-3 border-t border-line bg-paper px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5"
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <span class="text-base font-semibold">{{ t('cart.subtotal') }}</span
+          <span class="text-base font-semibold">{{ t('cart.total') }}</span
           ><Skeleton v-if="loading" class="h-8 w-24" /><strong
             v-else
             class="text-2xl font-semibold text-sale tabular-nums"
             >{{ formatPrice(subtotal) }}</strong
           >
         </div>
-        <Button
-          v-if="canCheckout && !error && !loading"
-          as-child
-          size="lg"
-          class="min-h-12 justify-between rounded-full px-5"
-          ><RouterLink to="/checkout" @click="close"
-            >{{ t('cart.goToCheckout')
-            }}<svg
-              data-icon="inline-end"
-              class="fill-none stroke-current stroke-[1.5]"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path d="M5 12h14m-6-6 6 6-6 6" /></svg></RouterLink
-        ></Button>
-        <Button
-          v-else
-          type="button"
-          size="lg"
-          class="min-h-12 rounded-full"
-          :aria-busy="loading"
-          disabled
-        >
-          <Spinner v-if="loading" data-icon="inline-start" />
-          {{
-            loading ? t('cart.goToCheckout') : error ? t('cart.retryToCheckout') : t('cart.fixCart')
-          }}
-        </Button>
-        <p v-if="canCheckout && !isLoggedIn && !error && !loading" class="text-center text-xs text-muted">
-          {{ t('cart.signInNotice') }}
-        </p>
+        <div class="grid grid-cols-2 gap-2.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            class="min-h-12 rounded-full border-ink bg-paper text-ink hover:bg-accent-soft"
+            @click="close"
+          >
+            {{ t('cart.cancel') }}
+          </Button>
+          <Button
+            v-if="canCheckout && !error && !loading"
+            as-child
+            size="lg"
+            class="min-h-12 rounded-full px-5"
+            ><RouterLink to="/checkout" @click="close">{{ t('checkout.title') }}</RouterLink></Button
+          >
+          <Button
+            v-else
+            type="button"
+            size="lg"
+            class="min-h-12 rounded-full"
+            :aria-busy="loading"
+            disabled
+          >
+            <Spinner v-if="loading" data-icon="inline-start" />
+            {{
+              loading
+                ? t('checkout.title')
+                : error
+                  ? t('cart.retryToCheckout')
+                  : t('cart.fixCart')
+            }}
+          </Button>
+        </div>
       </footer>
     </DialogContent>
-    <AlertDialog
-      :open="Boolean(pendingRemoval) || clearRequested"
-      @update:open="!$event && cancelRemoval()"
-    >
-      <AlertDialogContent @close-auto-focus="restoreRemovalFocus"
-        ><AlertDialogTitle class="text-xl font-semibold">{{
-          clearRequested ? t('cart.clearTitle') : t('cart.removeTitle')
-        }}</AlertDialogTitle
-        ><AlertDialogDescription class="text-sm leading-relaxed text-muted">{{
-          clearRequested ? t('cart.clearDescription') : t('cart.removeDescription')
-        }}</AlertDialogDescription>
-        <p v-if="pendingRemoval && !clearRequested" class="m-0 text-base font-medium wrap-anywhere">
-          {{ pendingRemoval.productName }}
-        </p>
-        <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <AlertDialogCancel as-child
-            ><Button type="button" variant="outline" class="rounded-full">{{
-              t('cart.cancel')
-            }}</Button></AlertDialogCancel
-          ><Button
-            type="button"
-            variant="destructive"
-            class="rounded-full"
-            @click="confirmRemoval"
-            >{{ clearRequested ? t('cart.clearCart') : t('cart.remove') }}</Button
-          >
-        </div></AlertDialogContent
-      >
-    </AlertDialog>
   </Dialog>
 </template>

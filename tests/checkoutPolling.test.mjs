@@ -23,6 +23,9 @@ function deferred() {
 }
 
 async function checkoutHarness({
+  token = 'customer-test-token',
+  validateSession = async () => true,
+  getAddresses = async () => [],
   openApp = () => {},
   device = { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5 },
   verify = async () => ({ status: 'pending', success: false }),
@@ -85,10 +88,10 @@ async function checkoutHarness({
     },
     '../services/i18n': { t: (key) => translate('en', key) },
     '../services/authService': {
-      validateSession: async () => true,
-      getToken: () => 'customer-test-token',
+      validateSession,
+      getToken: () => token,
     },
-    '../services/addressService': { getAddresses: async () => [], deleteAddress: async () => {} },
+    '../services/addressService': { getAddresses, deleteAddress: async () => {} },
     '../components/ui/button.js': { Button: {} },
     '../components/icons/StoreIcon.vue': { default: {} },
     '../components/checkout/OrderCompleteDialog.vue': { default: {} },
@@ -133,6 +136,12 @@ async function checkoutHarness({
       InputGroupAddon: {},
       InputGroupInput: {},
     },
+    'reka-ui': {
+      PopoverRoot: {},
+      PopoverTrigger: {},
+      PopoverPortal: {},
+      PopoverContent: {},
+    },
     'vue-router': {
       RouterLink: {},
       useRoute: () => ({ fullPath: '/checkout' }),
@@ -146,6 +155,7 @@ async function checkoutHarness({
       },
       resolveCart: async () => ({ can_checkout: true }),
       mergeCartItem() {},
+      removeFromCart() {},
       updateCartItem() {},
       updateCartQuantity() {},
     },
@@ -161,7 +171,15 @@ async function checkoutHarness({
     '../utils/cambodianPhone': {
       normalizeCambodianPhone,
     },
+    '../components/icons/CountryFlag.vue': { default: {} },
+    '../components/ui/dropdown-menu.js': {
+      DropdownMenu: {},
+      DropdownMenuTrigger: {},
+      DropdownMenuContent: {},
+      DropdownMenuItem: {},
+    },
     '../utils/productDetail': {
+      galleryImages: () => [],
       optionLabel: (_product, value) => String(value ?? ''),
     },
     '../utils/apiErrors': {
@@ -628,4 +646,33 @@ test('saved international phone numbers remain valid with the existing API contr
   await h.view.submitOrder()
   assert.equal(created, 1)
   assert.equal(submittedPhone, '012345678')
+})
+
+test('guest checkout proceeds without login, skips saved addresses, and creates an order', async () => {
+  let validated = 0
+  let fetchedAddresses = 0
+  let created = 0
+  const h = await checkoutHarness({
+    token: null,
+    validateSession: async () => {
+      validated += 1
+      return true
+    },
+    getAddresses: async () => {
+      fetchedAddresses += 1
+      return []
+    },
+    create: async () => {
+      created += 1
+      return { id: 88 }
+    },
+  })
+  assert.equal(h.view.isLoggedIn.value, false)
+  assert.equal(h.view.sessionState.value, 'ready')
+  await h.view.submitOrder()
+  assert.equal(validated, 0)
+  assert.equal(fetchedAddresses, 0)
+  assert.equal(created, 1)
+  assert.equal(h.view.isSubmitted.value, true)
+  assert.equal(h.view.order.value.id, 88)
 })

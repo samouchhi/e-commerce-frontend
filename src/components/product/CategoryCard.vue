@@ -1,7 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import StoreIcon from '../icons/StoreIcon.vue'
 import { assetUrl } from '../../services/api'
 import { t } from '../../services/i18n'
 import { categoryImages } from '../../utils/categoryImages'
@@ -27,7 +26,7 @@ const count = computed(() => props.category.products_count ?? props.category.pro
       <img
         :src="assetUrl(image)"
         alt=""
-        class="size-full object-contain"
+        class="size-full object-contain transition-transform duration-200 group-hover:scale-[1.03] motion-reduce:transition-none"
         loading="lazy"
         @error="failed.add(image)"
       />
@@ -36,12 +35,9 @@ const count = computed(() => props.category.products_count ?? props.category.pro
       <span class="text-base font-semibold leading-relaxed break-words sm:text-lg">{{
         category.name
       }}</span>
-      <span v-if="count != null" class="text-xs text-muted"
+      <span v-if="count != null" class="text-xs text-muted tabular-nums"
         >{{ count }} {{ t(Number(count) === 1 ? 'categories.item' : 'categories.items') }}</span
       >
-      <span class="store-category-action" aria-hidden="true"
-        ><StoreIcon name="arrow" class="size-5"
-      /></span>
     </span>
   </RouterLink>
 </template>

@@ -3,25 +3,20 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import BannerCarousel from '../components/home/BannerCarousel.vue'
 import StoreIcon from '../components/icons/StoreIcon.vue'
-import CategoryCard from '../components/product/CategoryCard.vue'
 import ProductGridSkeleton from '../components/product/ProductGridSkeleton.vue'
 import ProductList from '../components/product/ProductList.vue'
 import { Button } from '../components/ui/button.js'
 import { Alert, AlertDescription, AlertTitle, Skeleton } from '../components/ui/feedback.js'
 import { getBanners } from '../services/bannerService'
-import { getCategories } from '../services/categoryService'
 import { t } from '../services/i18n'
 import { getProductReviews, getProducts } from '../services/productService'
 import { getSettings } from '../services/settingsService'
-import { selectHomepageReviews, selectHomepageShowcase } from '../utils/homepage'
+import {
+  maskReviewerName,
+  selectHomepageReviews,
+  selectHomepageShowcase,
+} from '../utils/homepage'
 import { productSlug } from '../utils/slug'
-
-const trustItems = [
-  { icon: 'leaf', label: 'home.naturalAndPure' },
-  { icon: 'shieldCheck', label: 'home.noPreservatives' },
-  { icon: 'gift', label: 'home.luxuryGiftReady' },
-  { icon: 'qr', label: 'home.khqrPayment' },
-]
 
 const brandPillars = [
   { icon: 'leaf', title: 'home.pillars.pureTitle', body: 'home.pillars.pureBody' },
@@ -29,11 +24,17 @@ const brandPillars = [
   { icon: 'qr', title: 'home.pillars.paymentTitle', body: 'home.pillars.paymentBody' },
 ]
 
+const marqueeHighlights = [
+  { icon: 'truck', key: 'home.marquee.freeDelivery' },
+  { icon: 'spark', key: 'home.marquee.pureNatural' },
+  { icon: 'clock', key: 'home.marquee.freshDaily' },
+  { icon: 'check', key: 'home.marquee.noPreservatives' },
+  { icon: 'package', key: 'home.marquee.giftReady' },
+  { icon: 'card', key: 'home.marquee.instantPayment' },
+]
+
 const banners = ref([])
 const bannersLoading = ref(true)
-
-const categories = ref([])
-const categoriesLoading = ref(true)
 
 const products = ref([])
 const productsLoading = ref(true)
@@ -42,7 +43,7 @@ const productsFailed = ref(false)
 const reviews = ref([])
 const siteSettings = ref({})
 
-const showcase = computed(() => selectHomepageShowcase(products.value, categories.value))
+const showcase = computed(() => selectHomepageShowcase(products.value))
 const brandName = computed(() => siteSettings.value.site_name || 'MongKol')
 const brandDescription = computed(
   () => siteSettings.value.site_description?.trim() || t('home.aboutDescription'),
@@ -102,122 +103,72 @@ const loadProducts = async () => {
 
 onMounted(() => {
   void loadList(getBanners, banners, bannersLoading)
-  void loadList(getCategories, categories, categoriesLoading)
   void loadProducts()
   void loadSettings()
 })
 </script>
 
 <template>
-  <main id="main-content" tabindex="-1" class="store-container pb-14 md:pb-20">
+  <main id="main-content" tabindex="-1" class="pb-14 md:pb-20">
     <!-- 1. Hero -->
-    <section class="mt-4 md:mt-6" :aria-label="t('home.heroBanners')">
+    <section class="w-full" :aria-label="t('home.heroBanners')">
       <template v-if="bannersLoading">
         <h1 class="sr-only">{{ brandName }}</h1>
-        <Skeleton class="aspect-[16/9] w-full rounded-2xl" />
+        <Skeleton class="aspect-[16/7] w-full rounded-none" />
       </template>
 
       <template v-else-if="banners.length">
         <h1 class="sr-only">{{ brandName }}</h1>
-        <BannerCarousel :banners="banners" @empty="banners = []" />
+        <BannerCarousel :banners="banners" full-width @empty="banners = []" />
+      </template>
+
+      <div v-else class="store-container mt-4 md:mt-6">
         <div
-          class="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-5"
+          class="rounded-2xl border border-line bg-accent-soft px-6 py-10 sm:px-10 sm:py-14 md:py-16"
         >
-          <p class="text-sm font-medium text-muted">
+          <h1 class="home-heading-xl max-w-[20ch] text-ink">
             {{ t('store.heroTitle') }}
+          </h1>
+          <p class="mt-4 max-w-[54ch] text-sm leading-relaxed text-muted sm:text-base">
+            {{ heroFallbackDescription }}
           </p>
-          <div class="flex flex-wrap items-center gap-2.5">
-            <Button :as="RouterLink" to="/products">
+          <div class="mt-7">
+            <Button :as="RouterLink" to="/products" size="lg">
               {{ t('store.shopNow') }}
               <StoreIcon name="arrow" class="size-4 shrink-0" />
             </Button>
-            <Button :as="RouterLink" to="/categories" variant="outline">
-              {{ t('home.browseCategories') }}
-            </Button>
           </div>
         </div>
-      </template>
-
-      <div
-        v-else
-        class="rounded-2xl border border-line bg-accent-soft px-6 py-10 sm:px-10 sm:py-14 md:py-16"
-      >
-        <p class="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-          {{ t('store.heroEyebrow') }}
-        </p>
-        <h1 class="home-heading-xl mt-3 max-w-[20ch] text-ink">
-          {{ t('store.heroTitle') }}
-        </h1>
-        <p class="mt-4 max-w-[54ch] text-sm leading-relaxed text-muted sm:text-base">
-          {{ heroFallbackDescription }}
-        </p>
-        <div class="mt-7 flex flex-wrap items-center gap-3">
-          <Button :as="RouterLink" to="/products" size="lg">
-            {{ t('store.shopNow') }}
-            <StoreIcon name="arrow" class="size-4 shrink-0" />
-          </Button>
-          <Button :as="RouterLink" to="/categories" variant="outline" size="lg">
-            {{ t('home.browseCategories') }}
-          </Button>
-        </div>
       </div>
     </section>
 
-    <!-- 2. Static Trust Strip -->
-    <section class="mt-6 border-y border-line py-4" :aria-label="t('home.aboutTitle')">
-      <ul role="list" class="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
-        <li
-          v-for="item in trustItems"
-          :key="item.icon"
-          class="flex items-center gap-2.5 text-xs font-semibold text-ink sm:text-sm md:justify-center"
-        >
-          <StoreIcon :name="item.icon" class="size-5 shrink-0 text-ink" />
-          <span>{{ t(item.label) }}</span>
-        </li>
-      </ul>
-    </section>
-
-    <!-- 3. Shop by Category -->
-    <section
-      v-if="categoriesLoading || showcase.categories.length"
-      class="home-section"
-      aria-labelledby="home-categories-title"
+    <!-- Moving Highlights Strip -->
+    <div
+      class="home-marquee mt-4 w-full overflow-hidden border-y border-ink bg-paper py-3 text-ink md:mt-6"
+      role="region"
+      aria-label="Store highlights"
     >
-      <div class="home-section-heading">
-        <h2 id="home-categories-title" class="home-heading">
-          {{ t('products.shopByCategory') }}
-        </h2>
-        <RouterLink to="/categories" class="home-text-link">
-          {{ t('home.viewAll') }}
-          <StoreIcon name="arrow" class="size-4 shrink-0" />
-        </RouterLink>
-      </div>
-
-      <div
-        v-if="categoriesLoading"
-        class="grid grid-cols-2 gap-4 lg:grid-cols-4"
-        aria-busy="true"
-        role="status"
-        :aria-label="t('productDetail.loading')"
-      >
-        <div v-for="placeholder in 4" :key="placeholder" class="space-y-3">
-          <Skeleton class="aspect-square w-full rounded-2xl" />
-          <Skeleton class="h-5 w-2/3" />
+      <div class="home-marquee-track flex w-max items-center">
+        <div
+          v-for="copy in 2"
+          :key="copy"
+          class="flex shrink-0 items-center"
+          :aria-hidden="copy === 2 ? 'true' : undefined"
+        >
+          <span
+            v-for="item in marqueeHighlights"
+            :key="`${copy}-${item.key}`"
+            class="inline-flex items-center gap-2 px-7 text-xs font-semibold tracking-wide whitespace-nowrap sm:px-10 sm:text-sm"
+          >
+            <StoreIcon :name="item.icon" class="size-4 shrink-0 text-ink" />
+            <span>{{ t(item.key) }}</span>
+          </span>
         </div>
       </div>
+    </div>
 
-      <div v-else class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <CategoryCard
-          v-for="category in showcase.categories"
-          :key="category.id"
-          :category="category"
-          :products="products"
-          photo-tile
-        />
-      </div>
-    </section>
-
-    <!-- 4. Best Sellers (with Featured fallback & catalog error retry) -->
+    <div class="store-container">
+      <!-- 2. Best Sellers (with Featured fallback & catalog error retry) -->
     <section
       v-if="productsLoading || productsFailed || showcase.bestSellers.length"
       class="home-section"
@@ -261,7 +212,7 @@ onMounted(() => {
     <!-- 5. Promotions (auto-hidden when empty or failed) -->
     <section
       v-if="!productsLoading && !productsFailed && showcase.promotions.length"
-      class="home-section"
+      class="home-section border-t border-line pt-8 md:pt-10"
       aria-labelledby="home-promotions-title"
     >
       <div class="home-section-heading">
@@ -276,44 +227,32 @@ onMounted(() => {
       <ProductList :products="showcase.promotions" />
     </section>
 
-    <!-- 6. Brand & Gifting Editorial Band -->
-    <section class="home-section" aria-labelledby="home-brand-title">
-      <div
-        class="grid gap-8 rounded-2xl border border-line bg-accent-soft p-6 sm:p-8 md:grid-cols-12 md:items-center md:gap-10 md:p-12"
-      >
+    <!-- 5. Brand & Gifting Editorial Band -->
+    <section
+      class="home-section border-t border-line pt-10 md:pt-14"
+      aria-labelledby="home-brand-title"
+    >
+      <div class="grid gap-8 md:grid-cols-12 md:items-start md:gap-12">
         <div class="md:col-span-6">
-          <p class="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-            {{ t('home.brandEyebrow') }}
-          </p>
-          <h2 id="home-brand-title" class="home-heading mt-2">
+          <h2 id="home-brand-title" class="home-heading">
             {{ t('home.aboutTitle') }}
           </h2>
           <p class="mt-4 max-w-[48ch] text-sm leading-relaxed text-muted sm:text-base">
             {{ brandDescription }}
           </p>
-          <div class="mt-6 flex flex-wrap items-center gap-3">
-            <Button :as="RouterLink" to="/about">
-              {{ t('home.ourStory') }}
-              <StoreIcon name="arrow" class="size-4 shrink-0" />
-            </Button>
-            <Button :as="RouterLink" to="/products" variant="outline">
-              {{ t('home.shopAll') }}
-            </Button>
-          </div>
+          <RouterLink to="/about" class="home-text-link mt-5">
+            {{ t('home.ourStory') }}
+            <StoreIcon name="arrow" class="size-4 shrink-0" />
+          </RouterLink>
         </div>
 
-        <ul role="list" class="grid gap-3 md:col-span-6">
+        <ul role="list" class="divide-y divide-line md:col-span-6">
           <li
             v-for="pillar in brandPillars"
             :key="pillar.icon"
-            class="flex items-start gap-3.5 rounded-xl border border-line bg-paper p-4 sm:p-5"
+            class="flex items-start gap-3.5 py-4 first:pt-0 last:pb-0"
           >
-            <span
-              class="grid size-10 shrink-0 place-items-center rounded-lg bg-accent-soft text-ink"
-              aria-hidden="true"
-            >
-              <StoreIcon :name="pillar.icon" class="size-5" />
-            </span>
+            <StoreIcon :name="pillar.icon" class="mt-0.5 size-5 shrink-0 text-ink" />
             <div class="min-w-0">
               <h3 class="text-sm font-bold text-ink sm:text-base">
                 {{ t(pillar.title) }}
@@ -327,25 +266,25 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- 7. Customer Reviews (auto-hidden when none qualify) -->
+    <!-- 6. Customer Reviews (auto-hidden when none qualify) -->
     <section v-if="reviews.length" class="home-section" aria-labelledby="home-reviews-title">
       <div class="home-section-heading">
         <h2 id="home-reviews-title" class="home-heading">
           {{ t('reviews.title') }}
         </h2>
       </div>
-      <div class="grid gap-4 md:grid-cols-3">
+      <div class="grid gap-5 md:grid-cols-3">
         <article
           v-for="review in reviews"
           :key="`${review.product.id}-${review.id}`"
-          class="flex flex-col rounded-2xl border border-line bg-paper p-5 sm:p-6"
+          class="flex flex-col rounded-2xl border border-line bg-paper p-5 shadow-xs transition-colors hover:border-accent/40"
         >
-          <div class="flex gap-1 text-ink">
+          <div class="flex gap-1">
             <StoreIcon
               v-for="star in 5"
               :key="star"
               name="star"
-              :class="{ 'fill-current': star <= review.rating }"
+              :class="star <= review.rating ? 'fill-current text-amber-500' : 'fill-current text-line'"
               class="size-4"
             />
             <span class="sr-only">{{ review.rating }} / 5</span>
@@ -356,7 +295,7 @@ onMounted(() => {
             {{ review.description }}
           </blockquote>
           <p class="mt-auto text-sm font-bold text-ink">
-            {{ review.customer_name || t('reviews.buyer') }}
+            {{ maskReviewerName(review.customer_name) || t('reviews.buyer') }}
           </p>
           <RouterLink
             :to="`/products/${productSlug(review.product)}#reviews-title`"
@@ -368,6 +307,7 @@ onMounted(() => {
         </article>
       </div>
     </section>
+    </div>
   </main>
 </template>
 
@@ -377,28 +317,38 @@ onMounted(() => {
 }
 
 .home-section-heading {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  column-gap: 1rem;
-  row-gap: 0.5rem;
-  margin-bottom: 1.25rem;
+  justify-content: center;
+  row-gap: 0.25rem;
+  margin-bottom: 1.5rem;
+  text-align: center;
+}
+
+@media (min-width: 640px) {
+  .home-section-heading .home-text-link {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+  }
 }
 
 .home-heading-xl {
-  font-size: clamp(1.85rem, 4.2vw, 3.1rem);
-  font-weight: 800;
-  line-height: 1.12;
-  letter-spacing: -0.04em;
+  font-size: clamp(1.9rem, 3.6vw, 2.75rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
 }
 
 .home-heading {
   color: var(--color-ink);
-  font-size: clamp(1.45rem, 3vw, 2.2rem);
-  font-weight: 750;
+  font-size: clamp(1.25rem, 2.4vw, 1.875rem);
+  font-weight: 700;
   line-height: 1.22;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.025em;
 }
 
 .home-heading-xl:lang(km),
@@ -428,5 +378,29 @@ onMounted(() => {
   outline: 2px solid var(--color-accent);
   outline-offset: 3px;
   border-radius: 0.375rem;
+}
+
+@keyframes home-marquee-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.home-marquee-track {
+  animation: home-marquee-scroll 28s linear infinite;
+  will-change: transform;
+}
+
+.home-marquee:hover .home-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-marquee-track {
+    animation: none;
+  }
 }
 </style>

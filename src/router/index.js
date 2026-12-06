@@ -50,7 +50,7 @@ const router = createRouter({
       path: '/checkout',
       name: 'checkout',
       component: CheckoutView,
-      meta: { requiresAuth: true, titleKey: 'checkout.title' },
+      meta: { titleKey: 'checkout.title' },
     },
     {
       path: '/forgot-password',

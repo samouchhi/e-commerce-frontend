@@ -10,7 +10,7 @@ const props = defineProps({ isLoggedIn: Boolean })
 const linkBase =
   'relative flex min-h-16 flex-col items-center justify-center gap-1 px-1 py-1.5 text-xs leading-4 font-semibold no-underline transition-colors duration-150 hover:text-accent-deep focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-accent motion-reduce:transition-none'
 const linkClass = `${linkBase} text-muted`
-const linkActiveClass = `${linkBase} text-accent [&_svg]:rounded-lg [&_svg]:bg-accent-soft`
+const linkActiveClass = `${linkBase} text-ink`
 
 const tabs = computed(() => [
   { key: 'home', name: t('nav.home'), to: '/', match: (path) => path === '/' },
@@ -43,7 +43,7 @@ const isActive = (tab) => tab.match(route.path)
 <template>
   <nav
     v-if="route.name !== 'product-detail'"
-    class="hidden max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-15 max-md:grid max-md:grid-cols-4 max-md:items-stretch max-md:border-t max-md:border-line max-md:bg-paper/94 max-md:pb-[env(safe-area-inset-bottom)] max-md:shadow-[0_-6px_22px_rgba(0,0,0,0.08)] max-md:backdrop-blur-[14px]"
+    class="hidden max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-15 max-md:grid max-md:grid-cols-4 max-md:items-stretch max-md:border-t max-md:border-line max-md:bg-paper max-md:pb-[env(safe-area-inset-bottom)]"
     :aria-label="t('nav.more')"
   >
     <RouterLink

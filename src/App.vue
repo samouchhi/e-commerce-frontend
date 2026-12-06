@@ -22,16 +22,32 @@ import MobileMenu from './components/layout/MobileMenu.vue'
 import CountryFlag from './components/icons/CountryFlag.vue'
 import StoreFooter from './components/layout/StoreFooter.vue'
 import StoreIcon from './components/icons/StoreIcon.vue'
+import { categoryImages } from './utils/categoryImages'
+import { galleryImages } from './utils/productDetail'
 import { productSlug } from './utils/slug'
 import { pageTitle } from './utils/pageTitle'
 
 const navType =
   'text-sm leading-normal font-medium no-underline focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent'
+const navItemClass = (active) => [
+  'inline-flex min-h-10 items-center rounded-full px-4 transition-colors',
+  navType,
+  active
+    ? 'bg-ink font-semibold text-white hover:bg-ink hover:text-white'
+    : 'text-muted hover:bg-accent-soft hover:text-ink',
+]
 
 const cart = ref([])
 const products = ref([])
 const categories = ref([])
 const siteSettings = ref({})
+const logoFailed = ref(false)
+watch(
+  () => siteSettings.value.site_logo,
+  () => {
+    logoFailed.value = false
+  },
+)
 const router = useRouter()
 const route = useRoute()
 const headerSearch = ref(String(route.query.q || ''))
@@ -99,10 +115,11 @@ watch(
 const variantFor = (item) =>
   productFor(item)?.variants?.find((variant) => variant.id === item.variantId)
 const imageUrl = (item) => {
-  const image = productFor(item)
-    ?.images?.slice()
-    .sort((a, b) => a.sort_order - b.sort_order)[0]
-  return image?.image_path ? assetUrl(`/storage/${image.image_path}`) : assetUrl(item.imageUrl)
+  const product = productFor(item)
+  const image = product ? galleryImages(product, variantFor(item))[0] : null
+  if (image?.image_url) return image.image_url
+  if (image?.image_path) return assetUrl(`/storage/${image.image_path}`)
+  return item.imageUrl ? assetUrl(item.imageUrl) : ''
 }
 const setWarning = (variantId, message) => {
   warnings.value = { ...warnings.value, [variantId]: message }
@@ -171,9 +188,48 @@ const openBag = async () => {
     isBagLoading.value = false
   }
 }
+const isHomeActive = computed(() => route.path === '/')
+const isProductsActive = computed(
+  () =>
+    (route.path === '/products' && !route.query.category) || route.path.startsWith('/products/'),
+)
+const isPromotionsActive = computed(
+  () => route.path === '/promotion' || route.path.startsWith('/promotion/'),
+)
+const isCategoryActive = computed(
+  () =>
+    isCategoryOpen.value ||
+    route.path === '/categories' ||
+    (route.path === '/products' && Boolean(route.query.category)),
+)
 const closeProfile = () => (isProfileOpen.value = false)
 const closeCategory = () => (isCategoryOpen.value = false)
 const closeLocale = () => (isLocaleOpen.value = false)
+watch(
+  () => route.fullPath,
+  () => closeCategory(),
+)
+const failedCategoryImages = ref(new Set())
+const markCategoryImageFailed = (src) => {
+  const next = new Set(failedCategoryImages.value)
+  next.add(src)
+  failedCategoryImages.value = next
+}
+const categoryThumb = (category) =>
+  categoryImages(category, products.value)
+    .map((url) => assetUrl(url))
+    .find((src) => src && !failedCategoryImages.value.has(src)) || ''
+const allCategoriesThumb = computed(() => {
+  for (const product of products.value) {
+    if (product.is_active === false) continue
+    for (const image of galleryImages(product)) {
+      const raw = image.image_url || (image.image_path ? `/storage/${image.image_path}` : '')
+      const src = raw ? assetUrl(raw) : ''
+      if (src && !failedCategoryImages.value.has(src)) return src
+    }
+  }
+  return ''
+})
 const selectLocale = (nextLocale) => {
   setLocale(nextLocale)
   closeLocale()
@@ -246,7 +302,7 @@ onUnmounted(() => {
     class="sr-only fixed left-4 top-4 z-50 rounded-lg bg-accent px-5 py-3 text-white focus:not-sr-only"
     >{{ t('store.skip') }}</a
   >
-  <header class="sticky top-0 z-20 border-b border-line bg-paper/95 backdrop-blur-lg">
+  <header class="sticky top-0 z-20 border-b border-line bg-paper">
     <div class="store-container store-header-inner">
       <RouterLink
         to="/"
@@ -254,43 +310,36 @@ onUnmounted(() => {
         :aria-label="`${siteSettings.site_name || ''} home`"
       >
         <img
-          v-if="siteSettings.site_logo"
+          v-if="siteSettings.site_logo && !logoFailed"
           class="size-12 shrink-0 rounded-full object-contain md:size-14"
           :src="assetUrl(siteSettings.site_logo)"
           :alt="siteSettings.site_name || ''"
+          @error="logoFailed = true"
         />
-        <span class="text-base font-extrabold tracking-tight md:text-lg">{{
+        <span v-else class="text-base font-extrabold tracking-tight md:text-lg">{{
           siteSettings.site_name
         }}</span>
       </RouterLink>
       <form
-        class="store-header-search flex min-w-0 items-center overflow-hidden rounded-lg border border-line bg-accent-soft"
+        class="store-header-search flex min-w-0 items-center overflow-hidden"
         role="search"
         @submit.prevent="searchProducts"
       >
         <label for="header-search" class="sr-only">{{ t('products.search') }}</label>
-        <svg
-          class="ml-4 size-4 shrink-0 fill-none stroke-muted stroke-[1.6]"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <circle cx="10.5" cy="10.5" r="6.5" />
-          <path d="m16 16 4.5 4.5" />
-        </svg>
         <input
           id="header-search"
           v-model="headerSearch"
           type="search"
           :placeholder="t('store.searchPlaceholder')"
-          class="min-h-11 w-full min-w-0 bg-transparent px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent md:text-sm"
+          class="min-h-10 w-full min-w-0 bg-transparent pl-4 pr-2 text-sm text-ink placeholder:text-muted/75 outline-none"
         />
         <button
           type="submit"
           :aria-label="t('products.search')"
-          class="flex size-11 shrink-0 items-center justify-center bg-accent text-white hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white"
+          class="flex shrink-0 items-center justify-center bg-accent text-white transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-white"
         >
           <svg
-            class="size-5 fill-none stroke-current stroke-[1.6]"
+            class="size-4 fill-none stroke-current stroke-[1.8]"
             viewBox="0 0 24 24"
             aria-hidden="true"
           >
@@ -299,85 +348,31 @@ onUnmounted(() => {
           </svg>
         </button>
       </form>
-      <nav class="store-nav flex items-center gap-3 max-md:hidden" :aria-label="t('nav.more')">
-        <RouterLink
-          to="/"
-          :class="[
-            'inline-flex min-h-11 items-center gap-1.5 rounded-[0.2rem] px-2 text-muted transition-colors hover:bg-accent-soft hover:text-ink',
-            navType,
-          ]"
-          exact-active-class="text-ink"
-        >
-          <svg
-            class="h-4 w-4 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path d="m3.5 10 8.5-7 8.5 7" />
-            <path d="M5.5 9.5V21h13V9.5M9.5 21v-6h5v6" />
-          </svg>
+      <nav class="store-nav flex items-center gap-2 max-md:hidden" :aria-label="t('nav.more')">
+        <RouterLink to="/" :class="navItemClass(isHomeActive)">
           {{ t('nav.home') }}
         </RouterLink>
-        <RouterLink
-          to="/products"
-          :class="[
-            'inline-flex min-h-11 items-center gap-1.5 rounded-[0.2rem] px-2 text-muted transition-colors hover:bg-accent-soft hover:text-ink',
-            navType,
-          ]"
-          exact-active-class="text-ink"
-        >
-          <svg
-            class="h-4 w-4 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <rect x="4" y="4" width="6" height="6" rx="1" />
-            <rect x="14" y="4" width="6" height="6" rx="1" />
-            <rect x="4" y="14" width="6" height="6" rx="1" />
-            <rect x="14" y="14" width="6" height="6" rx="1" />
-          </svg>
+        <RouterLink to="/products" :class="navItemClass(isProductsActive)">
           {{ t('nav.products') }}
         </RouterLink>
-        <RouterLink
-          to="/promotion"
-          :class="[
-            'inline-flex min-h-11 items-center gap-1.5 rounded-[0.2rem] px-2 text-muted transition-colors hover:bg-accent-soft hover:text-ink',
-            navType,
-          ]"
-          exact-active-class="text-ink"
-        >
-          <svg
-            class="h-4 w-4 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path d="M4 12V5h7l9 9-7 7-9-9Z" />
-            <circle cx="8.5" cy="8.5" r="1" />
-          </svg>
+        <RouterLink to="/promotion" :class="navItemClass(isPromotionsActive)">
           {{ t('nav.promotions') }}
         </RouterLink>
-        <div
-          class="category-menu relative"
-          @focusout="!$event.currentTarget.contains($event.relatedTarget) && closeCategory()"
-        >
+        <div class="category-menu relative">
           <button
             :class="[
-              'flex min-h-11 cursor-pointer items-center gap-1.5 rounded-[0.2rem] border-0 bg-transparent px-2 text-muted transition-colors hover:bg-accent-soft hover:text-ink focus-visible:outline-solid focus-visible:outline-[3px] focus-visible:outline-offset-[5px] focus-visible:outline-accent',
+              'flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border-0 px-4 transition-colors focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
               navType,
-              isCategoryOpen ? 'text-ink' : '',
+              isCategoryActive
+                ? 'bg-ink font-semibold text-white hover:bg-ink hover:text-white'
+                : 'bg-transparent text-muted hover:bg-accent-soft hover:text-ink',
             ]"
             type="button"
             :aria-expanded="isCategoryOpen"
+            aria-controls="category-mega-menu"
             aria-haspopup="menu"
             @click.stop="isCategoryOpen = !isCategoryOpen"
           >
-            <svg
-              class="h-4 w-4 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6z" />
-            </svg>
             {{ t('nav.category') }}
             <svg
               :class="[
@@ -390,23 +385,6 @@ onUnmounted(() => {
               <path d="m6 9 6 6 6-6" />
             </svg>
           </button>
-          <div
-            v-if="isCategoryOpen"
-            class="absolute left-0 top-full z-30 min-w-52 overflow-hidden border border-line bg-paper shadow-[0_18px_40px_rgba(32,35,33,0.14)]"
-            role="menu"
-            aria-label="Categories"
-          >
-            <RouterLink
-              v-for="category in categories"
-              :key="category.id"
-              :to="{ path: '/products', query: { category: category.id } }"
-              class="block min-h-11 border-t border-line px-4 py-3 text-[0.7rem] font-bold tracking-[0.08em] text-muted uppercase no-underline transition-colors hover:bg-accent-soft hover:text-ink focus-visible:bg-accent-soft focus-visible:text-ink focus-visible:outline-solid focus-visible:outline-[3px] focus-visible:outline-offset-[-3px] focus-visible:outline-accent"
-              role="menuitem"
-              @click="closeCategory"
-            >
-              {{ category.name }}
-            </RouterLink>
-          </div>
         </div>
       </nav>
       <div class="store-header-actions flex items-center gap-1 max-md:gap-0">
@@ -438,34 +416,34 @@ onUnmounted(() => {
           <div
             v-if="isLocaleOpen"
             id="locale-menu"
-            class="absolute top-[calc(100%+0.65rem)] right-0 z-30 w-56 overflow-hidden border border-line bg-paper p-1.5 shadow-[0_18px_40px_rgba(32,35,33,0.14)]"
+            class="absolute top-[calc(100%+0.5rem)] right-0 z-30 w-52 overflow-hidden rounded-xl border border-line bg-paper p-1.5"
             role="menu"
             aria-label="Language"
           >
             <button
               :class="[
-                'flex min-h-14 w-full cursor-pointer items-center gap-4 border-0 px-4 text-left text-base text-ink transition-colors hover:bg-accent-soft focus-visible:bg-accent-soft focus-visible:outline-none',
-                locale === 'en' ? 'bg-accent-soft font-semibold' : 'bg-transparent',
+                'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border-0 px-3 text-left text-sm text-ink transition-colors hover:bg-accent-soft focus-visible:bg-accent-soft focus-visible:outline-none',
+                locale === 'en' ? 'bg-accent-soft font-semibold' : 'bg-transparent font-medium',
               ]"
               type="button"
               role="menuitemradio"
               :aria-checked="locale === 'en'"
               @click="selectLocale('en')"
             >
-              <CountryFlag country="us" class="h-5 shrink-0" />
+              <CountryFlag country="us" class="h-4 shrink-0" />
               {{ t('language.english') }}
             </button>
             <button
               :class="[
-                'flex min-h-14 w-full cursor-pointer items-center gap-4 border-0 px-4 text-left text-base text-ink transition-colors hover:bg-accent-soft focus-visible:bg-accent-soft focus-visible:outline-none',
-                locale === 'km' ? 'bg-accent-soft font-semibold' : 'bg-transparent',
+                'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border-0 px-3 text-left text-sm text-ink transition-colors hover:bg-accent-soft focus-visible:bg-accent-soft focus-visible:outline-none',
+                locale === 'km' ? 'bg-accent-soft font-semibold' : 'bg-transparent font-medium',
               ]"
               type="button"
               role="menuitemradio"
               :aria-checked="locale === 'km'"
               @click="selectLocale('km')"
             >
-              <CountryFlag country="kh" class="h-5 shrink-0" />
+              <CountryFlag country="kh" class="h-4 shrink-0" />
               {{ t('language.khmer') }}
             </button>
           </div>
@@ -494,176 +472,65 @@ onUnmounted(() => {
           </button>
           <div
             v-if="isProfileOpen"
-            class="absolute right-0 top-[calc(100%+0.65rem)] z-30 w-[min(18rem,calc(100vw-2rem))] overflow-hidden border border-line bg-paper shadow-[0_18px_40px_rgba(32,35,33,0.14)]"
+            class="absolute right-0 top-[calc(100%+0.5rem)] z-30 w-[min(16rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-line bg-paper"
             role="menu"
             :aria-label="t('profile.menu')"
           >
             <template v-if="isLoggedIn">
-              <div class="flex items-center gap-3 border-b border-line px-4 py-4">
-                <span
-                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-ink"
-                  aria-hidden="true"
-                >
-                  <svg
-                    class="h-5 w-5 fill-none stroke-current stroke-[1.7] [stroke-linecap:round] [stroke-linejoin:round]"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle cx="12" cy="8" r="3.5" />
-                    <path d="M5 20c.8-3.2 3.2-5 7-5s6.2 1.8 7 5" />
-                  </svg>
-                </span>
-                <div class="min-w-0">
-                  <p class="m-0 text-[0.72rem] font-bold text-muted uppercase">
-                    {{ t('profile.signedInAs') }}
-                  </p>
-                  <p
-                    class="mt-1 truncate text-[0.95rem] leading-tight font-semibold text-ink"
-                    :title="userName"
-                  >
-                    {{ userName }}
-                  </p>
-                </div>
+              <div class="border-b border-line px-4 py-3">
+                <p class="m-0 text-xs text-muted">{{ t('profile.signedInAs') }}</p>
+                <p class="mt-0.5 truncate text-sm font-semibold text-ink" :title="userName">
+                  {{ userName }}
+                </p>
               </div>
-              <div class="grid gap-1 p-2">
+              <div class="grid gap-0.5 p-1.5">
                 <RouterLink
                   to="/orders"
-                  class="group flex min-h-11 items-center gap-3 px-3 text-left text-[0.7rem] font-bold text-ink uppercase no-underline transition-colors duration-150 hover:bg-accent-soft focus-visible:outline-solid focus-visible:outline-[3px] focus-visible:outline-offset-[-3px] focus-visible:outline-accent motion-reduce:transition-none"
+                  class="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-ink no-underline transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                   role="menuitem"
                   @click="closeProfile"
                 >
-                  <svg
-                    class="h-[1.15rem] w-[1.15rem] shrink-0 fill-none stroke-current stroke-[1.7] text-muted transition-colors group-hover:text-ink [stroke-linecap:round] [stroke-linejoin:round] motion-reduce:transition-none"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path d="M6 3h9l3 3v15H6z" />
-                    <path d="M15 3v4h4M9 12h6M9 16h6" />
-                  </svg>
-                  <span class="flex-1 text-[0.8rem]">{{ t('profile.myOrders') }}</span>
-                  <svg
-                    class="h-4 w-4 text-muted transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="m9 18 6-6-6-6" />
-                  </svg>
+                  {{ t('profile.myOrders') }}
                 </RouterLink>
                 <RouterLink
                   to="/change-password"
-                  class="flex min-h-11 items-center gap-3 px-3 text-sm font-bold text-ink uppercase no-underline hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-accent"
+                  class="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-ink no-underline transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                   role="menuitem"
                   @click="closeProfile"
                 >
-                  <svg
-                    class="size-5 fill-none stroke-current stroke-[1.7]"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <rect x="5" y="10" width="14" height="11" rx="2" />
-                    <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
-                  </svg>
                   {{ t('changePassword.title') }}
                 </RouterLink>
                 <button
-                  class="group flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-3 text-left text-[0.8rem] font-bold text-ink uppercase transition-colors duration-150 hover:bg-danger-soft hover:text-danger-strong focus-visible:outline-solid focus-visible:outline-[3px] focus-visible:outline-offset-[-3px] focus-visible:outline-accent motion-reduce:transition-none"
+                  class="flex min-h-11 w-full cursor-pointer items-center rounded-lg border-0 bg-transparent px-3 text-left text-sm font-medium text-ink transition-colors hover:bg-danger-soft hover:text-danger-strong focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                   type="button"
                   role="menuitem"
                   @click="signOut"
                 >
-                  <svg
-                    class="h-[1.15rem] w-[1.15rem] shrink-0 fill-none stroke-current stroke-[1.7] text-muted transition-colors group-hover:text-danger-strong [stroke-linecap:round] [stroke-linejoin:round] motion-reduce:transition-none"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path d="M10 5H6v14h4M14 8l4 4-4 4M18 12H9" />
-                  </svg>
-                  <span class="flex-1">{{ t('profile.logOut') }}</span>
+                  {{ t('profile.logOut') }}
                 </button>
               </div>
             </template>
             <template v-else>
-              <div class="flex items-center gap-3 border-b border-line px-4 py-4">
-                <span
-                  class="flex h-10 w-10 shrink-0 items-center justify-center bg-accent-soft text-ink"
-                  aria-hidden="true"
-                >
-                  <svg
-                    class="h-5 w-5 fill-none stroke-current stroke-[1.7] [stroke-linecap:round] [stroke-linejoin:round]"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle cx="12" cy="8" r="3.5" />
-                    <path d="M5 20c.8-3.2 3.2-5 7-5s6.2 1.8 7 5" />
-                  </svg>
-                </span>
-                <div>
-                  <p class="m-0 text-[0.95rem] font-semibold text-ink">
-                    {{ t('profile.account') }}
-                  </p>
-                  <p class="mt-1 mb-0 text-[0.8rem] leading-tight text-muted">
-                    {{ t('profile.signInToOrders') }}
-                  </p>
-                </div>
+              <div class="border-b border-line px-4 py-3">
+                <p class="m-0 text-sm font-semibold text-ink">{{ t('profile.account') }}</p>
+                <p class="mt-0.5 mb-0 text-xs text-muted">{{ t('profile.signInToOrders') }}</p>
               </div>
-              <div class="grid gap-1 p-2">
+              <div class="grid gap-0.5 p-1.5">
                 <RouterLink
                   to="/login"
-                  class="group flex min-h-11 items-center gap-3 px-3 text-left text-[0.8rem] font-bold text-ink uppercase no-underline transition-colors duration-150 hover:bg-accent-soft focus-visible:outline-solid focus-visible:outline-[3px] focus-visible:outline-offset-[-3px] focus-visible:outline-accent motion-reduce:transition-none"
+                  class="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-ink no-underline transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                   role="menuitem"
                   @click="closeProfile"
                 >
-                  <svg
-                    class="h-[1.15rem] w-[1.15rem] shrink-0 fill-none stroke-current stroke-[1.7] text-muted group-hover:text-ink [stroke-linecap:round] [stroke-linejoin:round]"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path d="M10 5H6v14h4M14 8l4 4-4 4M18 12H9" />
-                  </svg>
-                  <span class="flex-1">{{ t('profile.logIn') }}</span>
-                  <svg
-                    class="h-4 w-4 text-muted transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="m9 18 6-6-6-6" />
-                  </svg>
+                  {{ t('profile.logIn') }}
                 </RouterLink>
                 <RouterLink
                   to="/login?mode=register"
-                  class="group flex min-h-11 items-center gap-3 px-3 text-left text-[0.8rem] font-bold text-ink uppercase no-underline transition-colors duration-150 hover:bg-accent-soft focus-visible:outline-solid focus-visible:outline-[3px] focus-visible:outline-offset-[-3px] focus-visible:outline-accent motion-reduce:transition-none"
+                  class="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-ink no-underline transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
                   role="menuitem"
                   @click="closeProfile"
                 >
-                  <svg
-                    class="h-[1.15rem] w-[1.15rem] shrink-0 fill-none stroke-current stroke-[1.7] text-muted group-hover:text-ink [stroke-linecap:round] [stroke-linejoin:round]"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <circle cx="12" cy="8" r="3.5" />
-                    <path d="M5 20c.8-3.2 3.2-5 7-5s6.2 1.8 7 5M19 5v6M16 8h6" />
-                  </svg>
-                  <span class="flex-1">{{ t('profile.createAccount') }}</span>
-                  <svg
-                    class="h-4 w-4 text-muted transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="m9 18 6-6-6-6" />
-                  </svg>
+                  {{ t('profile.createAccount') }}
                 </RouterLink>
               </div>
             </template>
@@ -690,6 +557,70 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
+    <Transition
+      enter-active-class="transition duration-200 ease-out motion-reduce:transition-none"
+      enter-from-class="-translate-y-2 opacity-0"
+      enter-to-class="translate-y-0 opacity-100"
+      leave-active-class="transition duration-150 ease-in motion-reduce:transition-none"
+      leave-from-class="translate-y-0 opacity-100"
+      leave-to-class="-translate-y-2 opacity-0"
+    >
+      <div
+        v-if="isCategoryOpen"
+        id="category-mega-menu"
+        class="category-menu absolute inset-x-0 top-full z-30 border-b border-line bg-paper shadow-[0_18px_36px_-24px_rgba(17,17,17,0.22)]"
+        role="menu"
+        :aria-label="t('nav.category')"
+      >
+        <div class="store-container py-3.5 md:py-4">
+          <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            <RouterLink
+              to="/products"
+              class="group flex items-center gap-2.5 rounded-lg px-2 py-1 text-sm font-medium text-ink no-underline transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              role="menuitem"
+              @click="closeCategory"
+            >
+              <span
+                class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-line bg-accent-soft"
+              >
+                <img
+                  v-if="allCategoriesThumb"
+                  :src="allCategoriesThumb"
+                  alt=""
+                  class="size-full object-cover transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none"
+                  @error="markCategoryImageFailed(allCategoriesThumb)"
+                />
+                <StoreIcon v-else name="grid" class="size-4 text-muted" />
+              </span>
+              <span class="min-w-0 truncate">{{ t('products.all') }}</span>
+            </RouterLink>
+            <RouterLink
+              v-for="category in categories"
+              :key="category.id"
+              :to="{ path: '/products', query: { category: category.id } }"
+              class="group flex items-center gap-2.5 rounded-lg px-2 py-1 text-sm font-medium text-ink no-underline transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              role="menuitem"
+              @click="closeCategory"
+            >
+              <span
+                class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-line bg-accent-soft"
+              >
+                <img
+                  v-if="categoryThumb(category)"
+                  :src="categoryThumb(category)"
+                  alt=""
+                  class="size-full object-cover transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none"
+                  loading="lazy"
+                  @error="markCategoryImageFailed(categoryThumb(category))"
+                />
+                <StoreIcon v-else name="grid" class="size-4 text-muted" />
+              </span>
+              <span class="min-w-0 truncate">{{ category.name }}</span>
+            </RouterLink>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </header>
   <RouterView />
 

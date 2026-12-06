@@ -6,76 +6,138 @@ import { Badge } from '../ui/badge.js'
 import StoreIcon from '../icons/StoreIcon.vue'
 import { assetUrl } from '../../services/api'
 import { addToCart, getCart } from '../../services/cartService'
-import { activeDiscounts, formatPrice, pricingFor } from '../../utils/pricing'
-import { availableVariant, optionLabel } from '../../utils/productDetail'
+import { getProductRatingSummary } from '../../services/productService'
+import { formatPrice } from '../../utils/pricing'
+import { animateFlyToCart } from '../../utils/flyToCart'
+import { availableVariant, galleryImages, variantPrice } from '../../utils/productDetail'
 import { productSlug } from '../../utils/slug'
-import { productPriceRange } from '../../utils/catalogue'
 import { t } from '../../services/i18n'
 
 const props = defineProps({ product: { type: Object, required: true }, showDescription: Boolean })
 const router = useRouter()
 const destination = computed(() => `/products/${productSlug(props.product)}`)
+
+const variants = computed(() => props.product.variants || [])
+const selectedVariant = computed(
+  () =>
+    variants.value.find(availableVariant) ||
+    variants.value.find((variant) => variant.is_active) ||
+    variants.value[0] ||
+    null,
+)
+
+watch(
+  () => props.product.id,
+  () => {
+    feedback.value = ''
+  },
+)
+
 const imageUrl = computed(() => {
-  const image = props.product.images?.slice().sort((a, b) => a.sort_order - b.sort_order)[0]
+  const image = galleryImages(props.product, selectedVariant.value)[0]
   return image?.image_url || (image?.image_path ? assetUrl(`/storage/${image.image_path}`) : '')
 })
 const imageFailed = ref(false)
 watch(imageUrl, () => {
   imageFailed.value = false
 })
-const pricing = computed(() => pricingFor(props.product))
-const priceRange = computed(() => productPriceRange(props.product))
-const otherOffers = computed(() => Math.max(0, activeDiscounts(props.product).length - 1))
+
+const pricing = computed(() => {
+  const variant = selectedVariant.value
+  const { current, original, discounted } = variantPrice(variant)
+  const price = Number.isFinite(original) ? original : 0
+  const currentPrice = Number.isFinite(current) ? current : price
+  const savings = discounted ? price - currentPrice : 0
+  return {
+    variant,
+    currentPrice,
+    originalPrice: price,
+    hasDiscount: discounted,
+    percentOff: discounted && price > 0 ? Math.round((savings / price) * 100) : 0,
+  }
+})
+
+const inlineRatingSummary = computed(() => {
+  const rawAvg =
+    props.product.reviews_avg_rating ?? props.product.average_rating ?? props.product.rating
+  const rawCount = props.product.reviews_count ?? props.product.ratings_count
+  if (rawAvg !== undefined || rawCount !== undefined) {
+    const count = Math.max(0, Number(rawCount) || 0)
+    const avg = Number(rawAvg)
+    return {
+      average: count > 0 && Number.isFinite(avg) ? Number(Math.min(5, Math.max(0, avg)).toFixed(1)) : 0,
+      count,
+    }
+  }
+  return null
+})
+const fetchedRating = ref({ average: 0, count: 0 })
+const loadRating = async (productId) => {
+  if (!productId || inlineRatingSummary.value) return
+  const summary = await getProductRatingSummary(productId)
+  if (props.product.id === productId) fetchedRating.value = summary
+}
+watch(
+  () => props.product.id,
+  (id) => {
+    fetchedRating.value = { average: 0, count: 0 }
+    void loadRating(id)
+  },
+  { immediate: true },
+)
+const ratingSummary = computed(() => inlineRatingSummary.value || fetchedRating.value)
+const starFill = (starIndex) =>
+  Math.round(Math.max(0, Math.min(1, ratingSummary.value.average - (starIndex - 1))) * 100)
+
 const cart = ref(getCart())
 const refreshCart = () => {
   cart.value = getCart()
 }
 onMounted(() => window.addEventListener('cart-updated', refreshCart))
 onUnmounted(() => window.removeEventListener('cart-updated', refreshCart))
-const variants = computed(() => props.product.variants || [])
-const variantLabels = computed(() =>
-  variants.value
-    .filter((variant) => variant.is_active && variant.name)
-    .map((variant) => optionLabel(props.product, variant.name))
-    .join(' · '),
-)
-const available = computed(() => variants.value.some(availableVariant))
-const needsOptions = computed(() => variants.value.length > 1)
-const purchaseLabel = computed(() =>
-  t(
-    !available.value
-      ? 'cart.outOfStock'
-      : needsOptions.value
-        ? 'store.chooseOptions'
-        : 'productDetail.addToCart',
-  ),
-)
+
+const available = computed(() => availableVariant(selectedVariant.value))
+const anyAvailable = computed(() => variants.value.some(availableVariant))
 const remaining = computed(
   () =>
-    Number(pricing.value.variant?.stock_qty || 0) -
-    Number(cart.value.find((item) => item.variantId === pricing.value.variant?.id)?.quantity || 0),
+    Number(selectedVariant.value?.stock_qty || 0) -
+    Number(cart.value.find((item) => item.variantId === selectedVariant.value?.id)?.quantity || 0),
 )
+const canPurchase = computed(() => available.value && remaining.value > 0)
+const addLabel = computed(() =>
+  t(!anyAvailable.value ? 'cart.outOfStock' : 'productDetail.addToCart'),
+)
+
 const feedback = ref('')
-const add = () => {
+const purchase = async (buyNow = false, event = null) => {
   feedback.value = ''
-  if (needsOptions.value) return router.push(destination.value)
   refreshCart()
-  if (!available.value || remaining.value < 1) {
+  const variant = selectedVariant.value
+  if (!variant || !availableVariant(variant) || remaining.value < 1) {
     feedback.value = 'productDetail.stockLimit'
     return
   }
   try {
-    addToCart({
-      productId: props.product.id,
-      variantId: pricing.value.variant.id,
-      productName: props.product.name,
-      variantName: pricing.value.variant.name,
-      imageUrl: imageUrl.value,
-      price: pricing.value.currentPrice,
-      originalPrice: pricing.value.hasDiscount ? pricing.value.originalPrice : null,
-      stockQty: Number(pricing.value.variant.stock_qty),
-      quantity: 1,
-    })
+    addToCart(
+      {
+        productId: props.product.id,
+        variantId: variant.id,
+        productName: props.product.name,
+        variantName: variant.name,
+        imageUrl: imageUrl.value,
+        price: pricing.value.currentPrice,
+        originalPrice: pricing.value.hasDiscount ? pricing.value.originalPrice : null,
+        stockQty: Number(variant.stock_qty),
+        quantity: 1,
+      },
+      { openBag: false },
+    )
+    refreshCart()
+    if (buyNow) {
+      await router.push('/checkout')
+    } else {
+      animateFlyToCart(event?.currentTarget, imageUrl.value)
+    }
   } catch {
     feedback.value = 'productDetail.cartError'
   }
@@ -89,27 +151,30 @@ const add = () => {
       class="store-product-image focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-accent"
       :aria-label="product.name"
     >
-      <Badge v-if="pricing.hasDiscount" variant="sale" class="absolute left-2 top-2 z-10 px-2.5"
+      <Badge
+        v-if="pricing.hasDiscount"
+        variant="sale"
+        class="absolute left-4 top-4 z-10 px-2.5 tabular-nums"
         >−{{ pricing.percentOff }}%</Badge
       >
       <Badge
         v-else-if="product.is_best_seller"
         variant="outline"
-        class="absolute left-3 top-3 z-10 border-0 bg-paper px-3 py-1.5 text-accent"
+        class="absolute left-4 top-4 z-10 border-line bg-paper px-3 py-1 text-accent"
       >
         {{ t('products.bestSeller') }}
       </Badge>
       <Badge
-        v-if="!available"
+        v-if="!anyAvailable"
         variant="outline"
-        class="absolute bottom-2 left-2 right-2 z-10 w-fit max-w-[calc(100%-1rem)] rounded-lg px-2 py-1 text-[0.65rem] leading-relaxed"
+        class="absolute bottom-3 left-4 right-4 z-10 w-fit max-w-[calc(100%-2rem)] rounded-full border-line bg-paper px-3 py-1 text-xs leading-tight text-muted"
         >{{ t('cart.outOfStock') }}</Badge
       >
       <img
         v-if="imageUrl && !imageFailed"
         :src="imageUrl"
         :alt="product.name"
-        class="size-full object-contain transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none"
+        class="max-h-full max-w-full rounded-[15px] object-contain transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none"
         loading="lazy"
         @error="imageFailed = true"
       />
@@ -125,36 +190,34 @@ const add = () => {
       </div>
     </RouterLink>
     <div class="store-product-body">
-      <h3 class="text-sm font-semibold leading-relaxed break-words sm:text-base">
+      <h3 class="text-sm font-semibold leading-snug break-words sm:text-base">
         <RouterLink
           :to="destination"
           class="line-clamp-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
           >{{ product.name }}</RouterLink
         >
       </h3>
-      <p
-        v-if="variantLabels"
-        class="line-clamp-2 text-xs leading-relaxed text-muted"
-        :title="variantLabels"
+      <div
+        class="flex items-center gap-1.5"
+        :aria-label="`${ratingSummary.average.toFixed(1)} / 5 (${ratingSummary.count})`"
       >
-        {{ variantLabels }}
-      </p>
-      <RouterLink
-        v-if="pricing.discount"
-        :to="destination"
-        class="flex min-h-11 min-w-0 items-center gap-1.5 text-xs text-accent focus-visible:outline-2 focus-visible:outline-accent"
-        :title="pricing.discount.name"
-      >
-        <StoreIcon name="tag" class="size-3.5 shrink-0" />
-        <span class="line-clamp-1 font-medium">{{ pricing.discount.name }}</span>
-        <span
-          v-if="otherOffers"
-          class="shrink-0 rounded-md bg-accent-soft px-1.5 py-1 text-muted"
-          :aria-label="t('promotions.moreOffers').replace('{count}', otherOffers)"
-          :title="t('promotions.moreOffers').replace('{count}', otherOffers)"
-          >+{{ otherOffers }}</span
-        >
-      </RouterLink>
+        <div class="flex items-center gap-0.5" aria-hidden="true">
+          <span v-for="star in 5" :key="star" class="relative inline-block size-3.5 shrink-0">
+            <StoreIcon name="star" class="size-3.5 fill-current text-line" />
+            <span
+              v-if="starFill(star) > 0"
+              class="absolute inset-y-0 left-0 overflow-hidden"
+              :style="{ width: `${starFill(star)}%` }"
+            >
+              <StoreIcon name="star" class="size-3.5 fill-current text-amber-500" />
+            </span>
+          </span>
+        </div>
+        <span class="text-xs font-semibold text-ink tabular-nums">{{
+          ratingSummary.average.toFixed(1)
+        }}</span>
+        <span class="text-xs text-muted tabular-nums">({{ ratingSummary.count }})</span>
+      </div>
       <p
         v-if="showDescription && product.short_description"
         class="line-clamp-2 text-xs leading-relaxed text-muted"
@@ -163,30 +226,39 @@ const add = () => {
       </p>
       <div class="store-product-purchase">
         <div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span class="text-lg font-bold text-accent tabular-nums sm:text-xl"
-            ><span v-if="priceRange.varies" class="mr-1 text-xs font-medium text-muted">{{
-              t('productDetail.from')
-            }}</span
-            >{{ formatPrice(priceRange.min) }}</span
+          <span
+            class="text-lg font-bold tabular-nums sm:text-xl"
+            :class="pricing.hasDiscount ? 'text-sale' : 'text-accent'"
+            >{{ formatPrice(pricing.currentPrice) }}</span
           >
-          <s
-            v-if="pricing.hasDiscount && !priceRange.varies"
-            class="text-xs text-muted tabular-nums"
-            >{{ formatPrice(pricing.originalPrice) }}</s
-          >
+          <s v-if="pricing.hasDiscount" class="text-xs text-muted tabular-nums">{{
+            formatPrice(pricing.originalPrice)
+          }}</s>
         </div>
-        <Button
-          type="button"
-          class="store-product-button w-full whitespace-normal px-2 text-xs sm:text-sm"
-          :disabled="!available || (!needsOptions && remaining < 1)"
-          :aria-label="purchaseLabel"
-          :title="purchaseLabel"
-          @click="add"
-        >
-          <StoreIcon v-if="!needsOptions" name="bag" />
-          <span>{{ purchaseLabel }}</span>
-          <StoreIcon v-if="needsOptions && available" name="arrow" />
-        </Button>
+        <div class="grid w-full grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            class="store-product-button w-full border-accent bg-paper whitespace-normal px-2.5 text-xs text-accent hover:bg-accent hover:text-white"
+            :disabled="!canPurchase"
+            :aria-label="addLabel"
+            :title="addLabel"
+            @click="purchase(false, $event)"
+          >
+            <StoreIcon name="bag" class="size-4 shrink-0" />
+            <span>{{ addLabel }}</span>
+          </Button>
+          <Button
+            type="button"
+            class="store-product-button w-full whitespace-normal px-2.5 text-xs"
+            :disabled="!canPurchase"
+            :aria-label="t('productDetail.buyNow')"
+            :title="t('productDetail.buyNow')"
+            @click="purchase(true)"
+          >
+            <span>{{ t('productDetail.buyNow') }}</span>
+          </Button>
+        </div>
       </div>
       <p v-if="feedback" class="text-xs text-danger" role="alert">{{ t(feedback) }}</p>
     </div>

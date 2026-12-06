@@ -1,7 +1,9 @@
 <script setup>
 import StoreIcon from '../components/icons/StoreIcon.vue'
+import CountryFlag from '../components/icons/CountryFlag.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
+import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent } from 'reka-ui'
 import { validateSession, getToken } from '../services/authService'
 import api from '../services/api'
 import { assetUrl } from '../services/api'
@@ -9,6 +11,7 @@ import {
   getCart,
   clearCart,
   mergeCartItem,
+  removeFromCart,
   resolveCart,
   updateCartItem,
   updateCartQuantity,
@@ -18,8 +21,14 @@ import { getProducts } from '../services/productService'
 import { t } from '../services/i18n'
 import { validationErrors, validationMessage as apiError } from '../utils/apiErrors'
 import { normalizeCambodianPhone } from '../utils/cambodianPhone'
-import { optionLabel } from '../utils/productDetail'
+import { galleryImages, optionLabel } from '../utils/productDetail'
 import { Button } from '../components/ui/button.js'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '../components/ui/dropdown-menu.js'
 import OrderCompleteDialog from '../components/checkout/OrderCompleteDialog.vue'
 import CartRowsSkeleton from '../components/CartRowsSkeleton.vue'
 import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group.js'
@@ -55,32 +64,47 @@ import {
   FieldError,
   Separator,
 } from '../components/ui/field.js'
-import { Input, Textarea, NativeSelect } from '../components/ui/input.js'
+import {
+  Textarea,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '../components/ui/input.js'
 
-const route = useRoute()
-const router = useRouter()
-const sessionState = ref('checking')
+const isLoggedIn = ref(Boolean(getToken()))
+const sessionState = ref(isLoggedIn.value ? 'checking' : 'ready')
 const isPreparingOrder = ref(false)
 let sessionCheck
-const requireSignIn = () => {
-  if (checkoutUnmounted || sessionState.value === 'expired') return
-  sessionState.value = 'expired'
-  stopPaymentPolling()
-  router.replace({ name: 'login', query: { redirect: order.value ? '/orders' : route.fullPath } })
+const enterGuestMode = () => {
+  isLoggedIn.value = false
+  addresses.value = []
+  selectedAddressId.value = 'new'
+  addressesError.value = ''
+  addressesLoaded.value = true
+  isLoadingAddresses.value = false
+  sessionState.value = 'ready'
 }
 const checkSession = () => {
+  if (!getToken()) {
+    enterGuestMode()
+    return Promise.resolve(true)
+  }
   if (sessionCheck) return sessionCheck
   sessionState.value = 'checking'
   sessionCheck = (async () => {
     try {
       await validateSession()
       if (checkoutUnmounted) return false
+      isLoggedIn.value = true
       sessionState.value = 'ready'
       return true
     } catch (error) {
       if (checkoutUnmounted) return false
-      if ([401, 403].includes(error.status)) requireSignIn()
-      else sessionState.value = 'unavailable'
+      if ([401, 403].includes(error.status)) {
+        enterGuestMode()
+        return true
+      }
+      sessionState.value = 'unavailable'
       return false
     } finally {
       sessionCheck = undefined
@@ -89,14 +113,25 @@ const checkSession = () => {
   return sessionCheck
 }
 const handleAuthChange = () => {
-  if (!getToken()) requireSignIn()
+  const hasToken = Boolean(getToken())
+  if (!hasToken) {
+    enterGuestMode()
+  } else if (!isLoggedIn.value) {
+    isLoggedIn.value = true
+    void loadAddresses()
+  }
 }
 const retrySession = async () => {
-  if (await checkSession())
-    await Promise.all([refreshCheckoutCart(), loadProducts(), loadLogistics(), loadAddresses()])
+  if (await checkSession()) {
+    const tasks = [refreshCheckoutCart(), loadProducts(), loadLogistics()]
+    if (isLoggedIn.value) tasks.push(loadAddresses())
+    await Promise.all(tasks)
+  }
 }
 
 const checkoutPageClass = 'store-container pt-8 pb-16'
+const checkoutCardClass =
+  'grid min-w-0 gap-5 rounded-2xl border border-line bg-paper p-5 shadow-[0_6px_24px_rgba(17,17,17,0.06)] sm:p-6'
 const sectionLabelClass = 'm-0 text-lg font-semibold tracking-tight text-ink'
 const optionClass =
   'grid min-h-20 cursor-pointer grid-cols-[auto_2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl bg-accent-soft/70 p-4 ring-1 ring-transparent transition-[background-color,box-shadow] duration-200 ease-[cubic-bezier(0.2,0.7,0.2,1)] hover:bg-accent-soft has-[:checked]:bg-paper has-[:checked]:ring-ink/70'
@@ -104,7 +139,6 @@ const optionImageClass = 'h-10 w-11 object-contain'
 const summaryRowClass = 'flex items-center justify-between gap-3'
 const summaryLabelClass = 'text-sm text-muted'
 const summaryValueClass = 'text-base font-semibold text-sale'
-const openBag = () => window.dispatchEvent(new Event('shopping-bag-open'))
 const failedImages = ref(new Set())
 const cart = ref(getCart())
 const refreshCart = () => (cart.value = getCart())
@@ -206,9 +240,15 @@ const addressFields = ['name', 'phone', 'city', 'address', 'note']
 const clearFieldError = (field) => {
   delete fieldErrors.value[field]
 }
+const normalizeCheckoutPhone = (value) => {
+  const direct = normalizeCambodianPhone(value)
+  if (direct) return direct
+  const trimmed = String(value ?? '').trim()
+  return /^[1-9]/.test(trimmed) ? normalizeCambodianPhone(`+855${trimmed}`) : null
+}
 const focusNewAddress = async () => {
   await nextTick()
-  document.getElementById('checkout-name')?.focus()
+  document.getElementById('checkout-phone')?.focus()
 }
 const openAddressPicker = () => {
   pendingAddressId.value = selectedAddressId.value
@@ -221,7 +261,7 @@ const applyAddressSelection = () => {
 const restorePickerFocus = (event) => {
   event.preventDefault()
   document
-    .getElementById(selectedAddressId.value === 'new' ? 'checkout-name' : 'change-delivery-address')
+    .getElementById(selectedAddressId.value === 'new' ? 'checkout-phone' : 'change-delivery-address')
     ?.focus()
 }
 const useNewAddress = async () => {
@@ -244,12 +284,12 @@ const validateAddress = () => {
   for (const field of addressFields) {
     const value = form.value[field].trim()
     const limit = field === 'note' ? 1000 : field === 'phone' ? 30 : 255
-    if (field !== 'note' && !value)
+    if (field !== 'note' && field !== 'name' && !value)
       errors[field] = t(`checkout.invalid${field[0].toUpperCase()}${field.slice(1)}`)
     else if (value.length > limit)
       errors[field] = t('checkout.fieldTooLong').replace('{limit}', limit)
   }
-  if (form.value.phone && !normalizeCambodianPhone(form.value.phone))
+  if (form.value.phone && !normalizeCheckoutPhone(form.value.phone))
     errors.phone = t('checkout.invalidPhone')
   fieldErrors.value = errors
   return !Object.keys(errors).length
@@ -260,7 +300,7 @@ const selectedAddress = computed(() =>
   addresses.value.find((item) => String(item.id) === selectedAddressId.value),
 )
 const newAddressDraft = ref({ ...form.value })
-const isLoadingAddresses = ref(true)
+const isLoadingAddresses = ref(isLoggedIn.value)
 const addressesError = ref('')
 const addressToDelete = ref(null)
 const isDeletingAddress = ref(false)
@@ -376,6 +416,19 @@ const cambodiaProvinces = [
   'Takeo',
   'Tboung Khmum',
 ]
+const provinceOpen = ref(false)
+const provinceQuery = ref('')
+const filteredProvinces = computed(() => {
+  const query = provinceQuery.value.trim().toLowerCase()
+  if (!query) return cambodiaProvinces
+  return cambodiaProvinces.filter((province) => province.toLowerCase().includes(query))
+})
+const selectProvince = (province) => {
+  form.value.city = province
+  clearFieldError('city')
+  provinceQuery.value = ''
+  provinceOpen.value = false
+}
 
 const selectedLogistic = computed(() =>
   logistics.value.find((logistic) => String(logistic.id) === String(selectedLogisticId.value)),
@@ -392,14 +445,37 @@ const productFor = (item) => products.value.find((product) => product.id === ite
 const variantFor = (item) =>
   productFor(item)?.variants?.find((variant) => variant.id === item.variantId)
 const imageUrl = (item) => {
-  const image = productFor(item)
-    ?.images?.slice()
-    .sort((a, b) => a.sort_order - b.sort_order)[0]
-  return image?.image_path ? assetUrl(`/storage/${image.image_path}`) : assetUrl(item.imageUrl)
+  const product = productFor(item)
+  const image = product ? galleryImages(product, variantFor(item))[0] : null
+  if (image?.image_url) return image.image_url
+  if (image?.image_path) return assetUrl(`/storage/${image.image_path}`)
+  return item.imageUrl ? assetUrl(item.imageUrl) : ''
+}
+const variantsFor = (item) =>
+  productFor(item)?.variants?.length
+    ? productFor(item).variants
+    : [
+        {
+          id: item.variantId,
+          name: item.variantName,
+          is_active: true,
+          stock_qty: item.stockQty,
+        },
+      ]
+const selectedVariantLabel = (item) => {
+  const current = variantsFor(item).find((variant) => String(variant.id) === String(item.variantId))
+  return optionLabel(productFor(item), current?.name ?? item.variantName)
 }
 const lineTotal = (item) => Number(item.price) * item.quantity
 const formatPrice = (price) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(price)
+
+const itemToRemoveId = ref(null)
+const removeCartItem = (item) => {
+  removeFromCart(item.variantId)
+  cart.value = getCart()
+  itemToRemoveId.value = null
+}
 
 const changeQuantity = (item, value) => {
   const stock = Number(variantFor(item)?.stock_qty ?? Infinity)
@@ -598,10 +674,11 @@ const prepareOrder = async () => {
   errorMessage.value = ''
   isSubmitting.value = true
   try {
-    if (checkoutUnmounted || !getToken()) return
+    if (checkoutUnmounted) return
+    const normalizedPhone = normalizeCheckoutPhone(form.value.phone)
     const createdOrder = await createOrder({
-      name: form.value.name.trim(),
-      phone: normalizeCambodianPhone(form.value.phone),
+      name: form.value.name.trim() || normalizedPhone,
+      phone: normalizedPhone,
       address: form.value.address.trim(),
       city: form.value.city.trim(),
       note: form.value.note.trim() || null,
@@ -718,24 +795,12 @@ onUnmounted(() => {
 <template>
   <main id="main-content" tabindex="-1" :class="checkoutPageClass">
     <div class="mb-9 flex flex-wrap items-end justify-between gap-4">
-      <div class="grid gap-4">
-        <Button type="button" variant="ghost" size="sm" class="w-fit gap-2 px-0" @click="openBag"
-          ><svg
-            data-icon="inline-start"
-            class="fill-none stroke-current stroke-[1.5]"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path d="M19 12H5m6 6-6-6 6-6" /></svg
-          >{{ t('checkout.backToBag') }}
-        </Button>
-        <div class="store-page-heading">
-          <h1
-            class="m-0 text-[clamp(2rem,4vw,2.75rem)] font-semibold leading-tight tracking-tight text-ink"
-          >
-            {{ t('checkout.title') }}
-          </h1>
-        </div>
+      <div class="store-page-heading">
+        <h1
+          class="m-0 text-[clamp(2rem,4vw,2.75rem)] font-semibold leading-tight tracking-tight text-ink"
+        >
+          {{ t('checkout.title') }}
+        </h1>
       </div>
     </div>
 
@@ -743,6 +808,7 @@ onUnmounted(() => {
       :open="isSubmitted && paymentCompleted"
       :order-number="order?.order_number || `#${orderIdFrom(order)}`"
       :amount="formatPrice(paymentDetails?.amount ?? order?.total_amount ?? total)"
+      :is-logged-in="isLoggedIn"
       @close="closePaymentModal"
       @close-auto-focus="restoreCheckoutFocus"
     />
@@ -808,7 +874,7 @@ onUnmounted(() => {
                   {{ paymentDetails.merchant_name }}
                 </p>
                 <div>
-                  <strong class="text-[21px] font-bold text-[#172c49]">{{
+                  <strong class="text-[21px] font-bold text-[#172c49] tabular-nums">{{
                     Number(paymentDetails.amount).toFixed(2)
                   }}</strong
                   ><span class="ml-[10px] text-[10px] text-[#314865]">{{
@@ -952,8 +1018,8 @@ onUnmounted(() => {
       @submit.prevent="submitOrder"
     >
       <div class="min-w-0">
-        <div class="grid gap-7 rounded-2xl bg-paper p-5 sm:p-7">
-          <section class="grid min-w-0 gap-5" aria-labelledby="delivery-address-title">
+        <div class="grid gap-5">
+          <section :class="checkoutCardClass" aria-labelledby="delivery-address-title">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center gap-3">
                 <span
@@ -1044,64 +1110,85 @@ onUnmounted(() => {
             >
               <FieldLegend class="sr-only">{{ t('checkout.newAddress') }}</FieldLegend>
               <FieldGroup class="sm:grid-cols-2">
-                <Field :data-invalid="Boolean(fieldErrors.name)">
-                  <FieldLabel for="checkout-name">{{ t('checkout.name') }} </FieldLabel>
-                  <Input
-                    id="checkout-name"
-                    v-model="form.name"
-                    autocomplete="name"
-                    :aria-invalid="Boolean(fieldErrors.name)"
-                    :aria-describedby="fieldErrors.name ? 'checkout-name-error' : undefined"
-                    @input="clearFieldError('name')"
-                    required
-                    type="text"
-                    maxlength="255"
-                  />
-                  <FieldError v-if="fieldErrors.name" id="checkout-name-error">{{
-                    fieldErrors.name
-                  }}</FieldError>
-                </Field>
-                <Field :data-invalid="Boolean(fieldErrors.phone)">
-                  <FieldLabel for="checkout-phone">{{ t('checkout.phone') }} </FieldLabel>
-                  <span id="checkout-phone-hint" class="sr-only">{{
-                    t('checkout.phoneTitle')
-                  }}</span
-                  ><Input
-                    id="checkout-phone"
-                    v-model="form.phone"
-                    autocomplete="tel"
-                    :aria-invalid="Boolean(fieldErrors.phone)"
-                    :aria-describedby="
-                      fieldErrors.phone
-                        ? 'checkout-phone-hint checkout-phone-error'
-                        : 'checkout-phone-hint'
-                    "
-                    @input="clearFieldError('phone')"
-                    required
-                    type="tel"
-                    inputmode="tel"
-                    maxlength="30"
-                    :placeholder="t('checkout.phoneExample')"
-                  />
-                  <FieldError v-if="fieldErrors.phone" id="checkout-phone-error">{{
-                    fieldErrors.phone
-                  }}</FieldError>
-                </Field>
                 <Field :data-invalid="Boolean(fieldErrors.city)" class="sm:col-span-2">
                   <FieldLabel for="checkout-city">{{ t('checkout.cityProvince') }} </FieldLabel>
-                  <NativeSelect
-                    id="checkout-city"
-                    v-model="form.city"
-                    autocomplete="address-level1"
-                    :aria-invalid="Boolean(fieldErrors.city)"
-                    :aria-describedby="fieldErrors.city ? 'checkout-city-error' : undefined"
-                    @input="clearFieldError('city')"
-                    required
-                    ><option disabled value="">{{ t('checkout.selectProvince') }}</option>
-                    <option v-for="province in cambodiaProvinces" :key="province" :value="province">
-                      {{ province }}
-                    </option></NativeSelect
+                  <PopoverRoot
+                    v-model:open="provinceOpen"
+                    @update:open="!$event && (provinceQuery = '')"
                   >
+                    <PopoverTrigger as-child>
+                      <button
+                        id="checkout-city"
+                        type="button"
+                        :disabled="selectedAddressId !== 'new' || isLoadingAddresses || isSubmitting"
+                        :aria-invalid="Boolean(fieldErrors.city)"
+                        :aria-describedby="fieldErrors.city ? 'checkout-city-error' : undefined"
+                        class="scroll-mt-28 flex min-h-12 w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-4 py-3 text-left text-base transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
+                        :class="[
+                          fieldErrors.city
+                            ? 'border-danger-line bg-danger-soft'
+                            : 'border-line bg-accent-soft/70 hover:border-ink/40 hover:bg-accent-soft',
+                          form.city ? 'font-medium text-ink' : 'text-muted/75',
+                        ]"
+                      >
+                        <span class="truncate">{{
+                          form.city || t('checkout.selectProvince')
+                        }}</span>
+                        <StoreIcon name="down" class="size-4 shrink-0 text-muted" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverPortal>
+                      <PopoverContent
+                        align="start"
+                        :side-offset="6"
+                        :collision-padding="12"
+                        class="z-[60] w-[var(--reka-popover-trigger-width)] overflow-hidden rounded-2xl border border-line bg-paper text-ink shadow-[0_12px_32px_rgb(0_0_0/12%)] focus:outline-none"
+                      >
+                        <div class="flex items-center gap-2 border-b border-line px-3 py-2">
+                          <StoreIcon name="search" class="size-4 shrink-0 text-muted" />
+                          <input
+                            v-model="provinceQuery"
+                            type="search"
+                            :placeholder="`${t('products.search')}...`"
+                            :aria-label="t('checkout.selectProvince')"
+                            class="w-full min-w-0 bg-transparent py-1 text-sm text-ink placeholder:text-muted/75 outline-none"
+                            @keydown.enter.prevent="
+                              filteredProvinces.length && selectProvince(filteredProvinces[0])
+                            "
+                          />
+                        </div>
+                        <div class="max-h-60 overflow-y-auto p-1.5" role="listbox">
+                          <button
+                            v-for="province in filteredProvinces"
+                            :key="province"
+                            type="button"
+                            role="option"
+                            :aria-selected="form.city === province"
+                            class="flex min-h-10 w-full cursor-pointer items-center justify-between rounded-xl px-3 text-left text-sm font-medium transition-colors hover:bg-accent-soft hover:text-ink"
+                            :class="
+                              form.city === province
+                                ? 'bg-accent-soft font-semibold text-ink'
+                                : 'text-muted'
+                            "
+                            @click="selectProvince(province)"
+                          >
+                            <span class="truncate">{{ province }}</span>
+                            <StoreIcon
+                              v-if="form.city === province"
+                              name="check"
+                              class="size-4 shrink-0 text-ink"
+                            />
+                          </button>
+                          <p
+                            v-if="!filteredProvinces.length"
+                            class="m-0 px-3 py-4 text-center text-xs text-muted"
+                          >
+                            {{ t('products.noMatch') }}
+                          </p>
+                        </div>
+                      </PopoverContent>
+                    </PopoverPortal>
+                  </PopoverRoot>
                   <FieldError v-if="fieldErrors.city" id="checkout-city-error">{{
                     fieldErrors.city
                   }}</FieldError>
@@ -1149,8 +1236,59 @@ onUnmounted(() => {
               </FieldGroup>
             </FieldSet>
           </section>
-          <Separator />
-          <section class="grid min-w-0 gap-5">
+          <section
+            v-if="selectedAddressId === 'new'"
+            :class="checkoutCardClass"
+            aria-labelledby="contact-information-title"
+          >
+              <div class="flex items-center gap-3">
+                <span
+                  class="flex size-8 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-muted"
+                  aria-hidden="true"
+                  ><StoreIcon name="phone" class="size-4 text-accent"
+                /></span>
+                <h2 id="contact-information-title" :class="sectionLabelClass">
+                  {{ t('checkout.contactInformation') }}
+                </h2>
+              </div>
+              <Field :data-invalid="Boolean(fieldErrors.phone)">
+                <FieldLabel for="checkout-phone">{{ t('checkout.phone') }} </FieldLabel>
+                <span id="checkout-phone-hint" class="sr-only">{{
+                  t('checkout.phoneTitle')
+                }}</span>
+                <InputGroup>
+                  <InputGroupAddon
+                    class="flex items-center gap-1.5 pr-1 text-sm font-semibold text-ink"
+                  >
+                    <CountryFlag country="kh" class="h-4 w-auto shrink-0 rounded-[2px]" />
+                    <span>+855</span>
+                    <span class="ml-1 h-5 w-px bg-line" aria-hidden="true" />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    id="checkout-phone"
+                    v-model="form.phone"
+                    autocomplete="tel"
+                    :disabled="isLoadingAddresses || isSubmitting"
+                    :aria-invalid="Boolean(fieldErrors.phone)"
+                    :aria-describedby="
+                      fieldErrors.phone
+                        ? 'checkout-phone-hint checkout-phone-error'
+                        : 'checkout-phone-hint'
+                    "
+                    @input="clearFieldError('phone')"
+                    required
+                    type="tel"
+                    inputmode="tel"
+                    maxlength="30"
+                    :placeholder="t('checkout.phoneExample')"
+                  />
+                </InputGroup>
+                <FieldError v-if="fieldErrors.phone" id="checkout-phone-error">{{
+                  fieldErrors.phone
+                }}</FieldError>
+              </Field>
+          </section>
+          <section :class="checkoutCardClass">
             <div class="flex items-center gap-3">
               <span
                 class="flex size-8 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-muted"
@@ -1219,8 +1357,7 @@ onUnmounted(() => {
             </Empty>
           </section>
 
-          <Separator />
-          <section class="grid min-w-0 gap-5">
+          <section :class="checkoutCardClass">
             <div class="flex items-center gap-3">
               <span
                 class="flex size-8 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-muted"
@@ -1248,13 +1385,17 @@ onUnmounted(() => {
           </section>
         </div>
       </div>
-      <aside
-        class="grid min-w-0 gap-5 rounded-2xl bg-paper p-5 sm:p-7 lg:sticky lg:top-40 xl:top-28"
-      >
-        <h2 class="m-0 flex items-center gap-2 text-xl font-semibold tracking-tight text-ink">
-          <StoreIcon name="list" class="size-5 text-accent" />
-          {{ t('checkout.orderSummary') }}
-        </h2>
+      <aside :class="[checkoutCardClass, 'lg:sticky lg:top-40 xl:top-28']">
+        <div class="flex items-center gap-3">
+          <span
+            class="flex size-8 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-muted"
+            aria-hidden="true"
+            ><StoreIcon name="bag" class="size-4 text-accent"
+          /></span>
+          <h2 :class="sectionLabelClass">
+            {{ t('checkout.orderSummary') }}
+          </h2>
+        </div>
         <CheckoutFeedback
           v-if="cartError"
           :title="t('checkout.cartLoadTitle')"
@@ -1332,46 +1473,75 @@ onUnmounted(() => {
                 >
                   {{ t('checkout.productUnavailable') }}
                 </small>
-                <label v-if="!item.unavailable" class="text-sm text-muted">
-                  <select
-                    class="select-chevron mt-2 min-h-11 max-w-full cursor-pointer rounded-xl bg-accent-soft py-2 pr-8 pl-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-                    :aria-label="`${t('checkout.productOption')}: ${item.productName}`"
-                    :value="item.variantId"
-                    @change="changeVariant(item, $event.target.value)"
-                  >
-                    <option
-                      v-for="variant in productFor(item)?.variants || [
-                        { id: item.variantId, name: item.variantName },
-                      ]"
-                      :key="variant.id"
-                      :value="variant.id"
-                      :disabled="!variant.is_active || Number(variant.stock_qty) <= 0"
+                <DropdownMenu v-if="!item.unavailable">
+                  <DropdownMenuTrigger as-child>
+                    <button
+                      type="button"
+                      :aria-label="`${t('checkout.productOption')}: ${item.productName}`"
+                      class="mt-1 inline-flex w-fit max-w-full cursor-pointer items-center justify-between gap-2.5 rounded-full border border-line bg-accent-soft/70 px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink/40 hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     >
-                      {{ optionLabel(productFor(item), variant.name)
-                      }}{{ Number(variant.stock_qty) <= 0 ? ` (${t('cart.outOfStock')})` : '' }}
-                    </option>
-                  </select>
-                </label>
+                      <span class="truncate">{{ selectedVariantLabel(item) }}</span>
+                      <StoreIcon name="down" class="size-3.5 shrink-0 text-muted" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="start"
+                    :side-offset="6"
+                    class="z-[60] w-56 rounded-2xl p-1.5"
+                  >
+                    <DropdownMenuItem
+                      v-for="variant in variantsFor(item)"
+                      :key="variant.id"
+                      :disabled="!variant.is_active || Number(variant.stock_qty) <= 0"
+                      class="min-h-9 justify-between rounded-xl px-3 text-xs font-medium"
+                      :class="
+                        String(variant.id) === String(item.variantId)
+                          ? 'bg-accent-soft font-semibold text-ink'
+                          : 'text-muted hover:text-ink'
+                      "
+                      @select="
+                        String(variant.id) !== String(item.variantId) &&
+                        changeVariant(item, String(variant.id))
+                      "
+                    >
+                      <span class="truncate"
+                        >{{ optionLabel(productFor(item), variant.name)
+                        }}{{
+                          Number(variant.stock_qty) <= 0 ? ` (${t('cart.outOfStock')})` : ''
+                        }}</span
+                      >
+                      <StoreIcon
+                        v-if="String(variant.id) === String(item.variantId)"
+                        name="check"
+                        class="size-3.5 shrink-0 text-ink"
+                      />
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
               <div class="col-start-2 grid gap-1">
-                <div class="flex h-11 w-max items-center rounded-full bg-accent-soft">
-                  <button
-                    class="flex h-full w-11 cursor-pointer items-center justify-center border-0 bg-transparent text-[1.15rem] text-ink enabled:hover:bg-accent-soft enabled:hover:text-accent disabled:cursor-not-allowed disabled:text-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                <div class="flex items-center gap-2">
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="icon"
+                    class="size-9 rounded-full border-line"
                     :aria-label="t('cart.decreaseQuantity')"
                     :disabled="item.unavailable || item.quantity <= 1"
                     @click="changeQuantity(item, item.quantity - 1)"
                   >
                     <StoreIcon name="minus" class="size-4" />
-                  </button>
+                  </Button>
                   <span
-                    class="min-w-6 text-center text-sm font-semibold text-ink"
+                    class="min-w-6 text-center text-sm font-semibold text-ink tabular-nums"
                     aria-live="polite"
                     >{{ item.quantity }}</span
                   >
-                  <button
-                    class="flex h-full w-11 cursor-pointer items-center justify-center border-0 bg-transparent text-[1.15rem] text-ink enabled:hover:bg-accent-soft enabled:hover:text-accent disabled:cursor-not-allowed disabled:text-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="icon"
+                    class="size-9 rounded-full border-line"
                     :aria-label="t('cart.increaseQuantity')"
                     :disabled="
                       item.unavailable ||
@@ -1380,22 +1550,75 @@ onUnmounted(() => {
                     @click="changeQuantity(item, item.quantity + 1)"
                   >
                     <StoreIcon name="plus" class="size-4" />
-                  </button>
+                  </Button>
                 </div>
               </div>
+              <div class="col-start-3 row-start-1 self-start justify-self-end">
+                <PopoverRoot
+                  :open="itemToRemoveId === item.variantId"
+                  @update:open="itemToRemoveId = $event ? item.variantId : null"
+                >
+                  <PopoverTrigger as-child>
+                    <Button
+                      type="button"
+                      size="icon"
+                      class="size-9 shrink-0 rounded-full bg-sale text-white hover:bg-red-700 focus-visible:ring-sale"
+                      :aria-label="`${t('cart.removeFromBag')}: ${item.productName}`"
+                      :disabled="isSubmitting || isRefreshingCart"
+                    >
+                      <StoreIcon name="trash" class="size-4" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent
+                      side="bottom"
+                      align="end"
+                      :side-offset="8"
+                      :collision-padding="12"
+                      class="z-[60] w-64 rounded-2xl border border-line bg-paper p-3.5 text-left text-ink shadow-[0_14px_36px_rgba(17,17,17,0.16)] focus:outline-none"
+                    >
+                      <p class="m-0 text-sm font-semibold text-ink">
+                        {{ t('cart.removeTitle') }}
+                      </p>
+                      <p class="mt-1 mb-3 text-xs leading-relaxed text-muted">
+                        {{ t('cart.removeDescription') }}
+                      </p>
+                      <div class="flex items-center justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          class="min-h-8 rounded-full px-3 text-xs"
+                          @click="itemToRemoveId = null"
+                          >{{ t('cart.cancel') }}</Button
+                        >
+                        <Button
+                          type="button"
+                          size="sm"
+                          class="min-h-8 rounded-full bg-sale px-3 text-xs text-white hover:bg-red-700"
+                          @click="removeCartItem(item)"
+                          >{{ t('cart.remove') }}</Button
+                        >
+                      </div>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
+              </div>
               <div
-                class="col-start-3 row-start-2 grid justify-items-end gap-1 text-right whitespace-nowrap"
+                class="col-start-3 row-start-2 grid justify-items-end gap-0.5 text-right whitespace-nowrap"
               >
                 <b
                   :class="[
-                    'text-base font-bold',
+                    'text-base font-bold tabular-nums',
                     item.unavailable ? 'text-muted line-through' : 'text-sale',
                   ]"
                   >{{ formatPrice(lineTotal(item)) }}</b
                 >
-                <span v-if="item.originalPrice" class="text-[0.72rem] text-muted line-through">{{
-                  formatPrice(item.originalPrice * item.quantity)
-                }}</span>
+                <span
+                  v-if="item.originalPrice"
+                  class="text-[0.72rem] text-muted line-through tabular-nums"
+                  >{{ formatPrice(item.originalPrice * item.quantity) }}</span
+                >
               </div>
             </article>
           </template>

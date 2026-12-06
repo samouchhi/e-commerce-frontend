@@ -9,20 +9,25 @@ const props = defineProps({ settings: { type: Object, default: () => ({}) } })
 const socialLinks = computed(() => verifiedSocialLinks(props.settings))
 const policyLinks = computed(() => verifiedPolicyLinks(props.settings))
 const links = [
-  { to: '/', key: 'nav.home', icon: 'home' },
-  { to: '/products', key: 'nav.products', icon: 'bag' },
-  { to: '/promotion', key: 'nav.promotions', icon: 'tag' },
-  { to: '/categories', key: 'nav.category', icon: 'grid' },
-  { to: '/about', key: 'store.about', icon: 'info' },
+  { to: '/', key: 'nav.home' },
+  { to: '/products', key: 'nav.products' },
+  { to: '/promotion', key: 'nav.promotions' },
+  { to: '/categories', key: 'nav.category' },
+  { to: '/about', key: 'store.about' },
+]
+const accountLinks = [
+  { to: '/change-password', key: 'nav.profile' },
+  { to: '/orders', key: 'footer.myOrder' },
+  { to: '/checkout', key: 'footer.myAddress' },
 ]
 </script>
 
 <template>
   <footer class="store-footer mt-auto border-t border-line bg-paper">
     <div
-      class="store-container grid grid-cols-2 gap-6 py-8 lg:grid-cols-[1fr_1.2fr_1.2fr] lg:gap-8 lg:py-9"
+      class="store-container grid grid-cols-2 gap-6 py-8 md:grid-cols-4 lg:grid-cols-[1.2fr_0.8fr_0.8fr_1.2fr] lg:gap-8 lg:py-9"
     >
-      <div class="min-w-0">
+      <div class="col-span-2 min-w-0 md:col-span-1">
         <RouterLink to="/" class="inline-flex min-h-11 items-center gap-3">
           <img
             v-if="settings.site_logo"
@@ -47,7 +52,7 @@ const links = [
             rel="noreferrer"
             :aria-label="link.name"
             :title="link.name"
-            class="flex size-11 items-center justify-center rounded-xl bg-accent-soft text-muted transition-colors hover:text-accent"
+            class="flex size-10 items-center justify-center rounded-xl bg-accent-soft text-muted transition-colors hover:text-accent"
           >
             <svg
               viewBox="0 0 24 24"
@@ -60,31 +65,36 @@ const links = [
             </svg>
           </a>
         </nav>
-        <div class="mt-5 flex items-center gap-3" :aria-label="t('footer.payment')">
-          <img
-            src="/payment-abakhqr.webp"
-            alt="ABA KHQR / Bakong"
-            class="size-12 rounded-lg object-contain"
-          />
-          <span class="min-w-0 text-xs font-medium text-muted">ABA KHQR / Bakong</span>
-        </div>
       </div>
-      <nav
-        :aria-label="t('store.quickLinks')"
-        class="grid content-start gap-x-4 gap-y-1 sm:grid-cols-2"
-      >
+      <nav :aria-label="t('store.quickLinks')" class="flex flex-col gap-1">
+        <h3 class="mb-1 text-xs font-bold tracking-wide text-ink uppercase">
+          {{ t('footer.pages') }}
+        </h3>
         <RouterLink
           v-for="link in links"
           :key="link.to"
           :to="link.to"
-          class="flex min-h-11 items-center gap-2 text-sm text-muted hover:text-accent"
+          class="py-1 text-sm text-muted transition-colors hover:text-accent"
         >
-          <StoreIcon :name="link.icon" class="size-4 shrink-0" />{{ t(link.key) }}
+          {{ t(link.key) }}
+        </RouterLink>
+      </nav>
+      <nav :aria-label="t('footer.account')" class="flex flex-col gap-1">
+        <h3 class="mb-1 text-xs font-bold tracking-wide text-ink uppercase">
+          {{ t('footer.account') }}
+        </h3>
+        <RouterLink
+          v-for="link in accountLinks"
+          :key="link.to"
+          :to="link.to"
+          class="py-1 text-sm text-muted transition-colors hover:text-accent"
+        >
+          {{ t(link.key) }}
         </RouterLink>
       </nav>
       <address
         v-if="settings.site_address || settings.site_email || settings.site_phone"
-        class="col-span-2 grid min-w-0 content-start gap-2 text-sm text-muted not-italic lg:col-span-1"
+        class="col-span-2 grid min-w-0 content-start gap-1 text-sm text-muted not-italic md:col-span-1"
       >
         <p v-if="settings.site_address" class="flex items-start gap-3 py-2">
           <StoreIcon name="pin" class="mt-1 size-4 shrink-0 text-accent" /><span

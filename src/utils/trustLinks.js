@@ -20,7 +20,7 @@ const socialPlatforms = [
   {
     name: 'LinkedIn',
     field: 'site_linkedin_url',
-    hosts: ['linkedin.com'],
+    hosts: ['linkedin.com', 'linked.com'],
     path: 'M5 8H2v13h3V8Zm.2-4.2C5.2 2.8 4.5 2 3.5 2S1.8 2.8 1.8 3.8s.7 1.8 1.7 1.8 1.7-.8 1.7-1.8ZM22 13.6c0-3.9-2.1-5.9-5-5.9-2.3 0-3.3 1.3-3.9 2.2V8H10v13h3v-6.7c0-1.8.3-3.5 2.5-3.5 2.1 0 2.2 2 2.2 3.6V21h3l.3-7.4Z',
   },
   {
@@ -61,7 +61,6 @@ export const verifiedSocialLinks = (settings = {}) => {
   return socialPlatforms.flatMap((platform) => {
     const url = httpUrl(settings[platform.field])
     if (!url || !matchesHost(url.hostname.toLowerCase(), platform.hosts)) return []
-    if (url.pathname === '/' && !url.search && !url.hash) return []
     const href = url.href
     if (seen.has(href)) return []
     seen.add(href)

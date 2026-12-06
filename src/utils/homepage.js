@@ -50,3 +50,18 @@ export const selectHomepageReviews = (reviewBatches = [], { limit = 3 } = {}) =>
 
   return [...preferred, ...fallback].slice(0, limit)
 }
+
+export const maskReviewerName = (name) => {
+  const trimmed = String(name || '').trim()
+  if (!trimmed) return ''
+  return trimmed
+    .split(/\s+/)
+    .map((word) => {
+      const chars = Array.from(word)
+      if (chars.length <= 1) return '*'
+      if (chars.length === 2) return `${chars[0]}*`
+      if (chars.length <= 4) return `${chars[0]}${'*'.repeat(chars.length - 2)}${chars[chars.length - 1]}`
+      return `${chars.slice(0, 2).join('')}${'*'.repeat(chars.length - 3)}${chars[chars.length - 1]}`
+    })
+    .join(' ')
+}

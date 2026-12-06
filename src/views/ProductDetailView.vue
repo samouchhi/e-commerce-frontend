@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group'
 import { FieldSet, FieldLegend, Separator } from '../components/ui/field'
 import { addToCart as addItemToCart, getCart } from '../services/cartService'
+import { isWishlisted, toggleWishlist } from '../services/wishlistService'
 import { assetUrl } from '../services/api'
 import { getProducts } from '../services/productService'
 import { getSettings } from '../services/settingsService'
@@ -38,6 +39,15 @@ const router = useRouter()
 const product = ref(null)
 const products = ref([])
 const settings = ref({})
+const wishlisted = ref(false)
+const syncWishlist = () => {
+  wishlisted.value = product.value ? isWishlisted(product.value.id) : false
+}
+const handleToggleWishlist = () => {
+  if (!product.value) return
+  wishlisted.value = toggleWishlist(product.value.id)
+}
+watch(() => product.value?.id, syncWishlist, { immediate: true })
 const loading = ref(true)
 const error = ref('')
 const selections = ref({})
@@ -107,7 +117,7 @@ const priceLabel = computed(() =>
 )
 const images = computed(() => galleryImages(product.value, selectedVariant.value))
 const imageUrl = (image) =>
-  image?.image_path ? assetUrl(`/storage/${image.image_path}`) : image?.image_url || ''
+  image?.image_url || (image?.image_path ? assetUrl(`/storage/${image.image_path}`) : '')
 const activeImage = computed(() => imageUrl(images.value[selectedImage.value]))
 const imageAvailable = computed(
   () => activeImage.value && !failedImages.value.has(activeImage.value),
@@ -352,9 +362,6 @@ watch(() => route.params.slug, loadProduct)
           <div
             class="relative aspect-[4/3] overflow-hidden rounded-2xl border border-line bg-accent-soft sm:aspect-square"
           >
-            <Badge v-if="price.discounted" variant="sale" class="absolute left-4 top-4 z-10"
-              >−{{ Math.round(((price.original - price.current) / price.original) * 100) }}%</Badge
-            >
             <button
               v-if="imageAvailable"
               type="button"
@@ -439,19 +446,52 @@ watch(() => route.params.slug, loadProduct)
           </div>
         </div>
         <div class="min-w-0 bg-paper md:rounded-2xl md:border md:border-line md:p-6 lg:p-8">
-          <Badge
-            v-if="product.is_best_seller"
-            variant="outline"
-            class="mb-3 rounded-full border-accent bg-paper px-3 py-1 text-accent"
-            >{{ t('products.bestSeller') }}</Badge
-          >
+          <div class="mb-3 flex items-center justify-between gap-3">
+            <Badge
+              v-if="product.is_best_seller"
+              variant="outline"
+              class="rounded-full border-accent bg-paper px-3 py-1 text-accent"
+              >{{ t('products.bestSeller') }}</Badge
+            >
+            <span v-else aria-hidden="true" />
+            <button
+              type="button"
+              :aria-pressed="wishlisted"
+              :aria-label="
+                t(wishlisted ? 'productDetail.savedToWishlist' : 'productDetail.addToWishlist')
+              "
+              :title="
+                t(wishlisted ? 'productDetail.savedToWishlist' : 'productDetail.addToWishlist')
+              "
+              class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-[color,background-color,border-color,transform] duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sale"
+              :class="
+                wishlisted
+                  ? 'border-sale/30 bg-danger-soft text-sale'
+                  : 'border-line bg-paper text-muted hover:border-sale/40 hover:text-sale'
+              "
+              @click="handleToggleWishlist"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                class="size-5 stroke-current stroke-[1.7]"
+                :class="wishlisted ? 'fill-current' : 'fill-none'"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
+                />
+              </svg>
+            </button>
+          </div>
           <h1
             id="product-title"
             class="!mt-0 !mb-4 !text-[clamp(1.5rem,2.5vw,2rem)] !leading-[1.4] text-balance break-words"
           >
             {{ product.name }}
           </h1>
-          <div class="flex flex-wrap items-baseline gap-x-3 gap-y-2" aria-live="polite">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2" aria-live="polite">
             <span v-if="priceRange" class="text-sm text-muted">{{ t('productDetail.from') }}</span>
             <p class="text-3xl font-semibold text-sale tabular-nums">
               {{ priceLabel }}
@@ -459,96 +499,22 @@ watch(() => route.params.slug, loadProduct)
             <s v-if="price.discounted" class="text-base tabular-nums text-muted">{{
               formatPrice(price.original)
             }}</s>
-          </div>
-          <details
-            v-if="productOffers.length"
-            :key="product.id"
-            class="group mt-4 rounded-xl border border-line"
-            aria-labelledby="product-offers"
-          >
-            <summary
-              class="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-xl px-3 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden"
+            <span
+              v-if="productOffers.length"
+              class="rounded-full bg-sale px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums"
             >
-              <svg
-                class="size-5 shrink-0 fill-none stroke-current stroke-[1.5] text-accent"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M3 3h8l10 10-8 8L3 11V3Z" />
-                <circle cx="7.5" cy="7.5" r="1" />
-              </svg>
-              <span class="grid min-w-0 flex-1 gap-1">
-                <span id="product-offers" class="text-sm font-semibold break-words">
-                  {{ appliedOffer?.name || t('promotions.availableOffers') }}
-                </span>
-                <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-                  <span v-if="appliedOffer" class="inline-flex items-center gap-1 text-accent">
-                    <DetailIcon name="check" class="size-3" />{{ t('promotions.applied') }}
-                  </span>
-                  <span>{{ t('promotions.offerDetails') }}</span>
-                  <span v-if="productOffers.length > 1">{{
-                    t('promotions.moreOffers').replace('{count}', productOffers.length - 1)
-                  }}</span>
-                </span>
-              </span>
-              <DetailIcon name="down" class="size-4 shrink-0 text-muted group-open:rotate-180" />
-            </summary>
-            <ul class="mx-3 divide-y divide-line border-t border-line">
-              <li
-                v-for="offer in productOffers"
-                :key="promotionKey(offer)"
-                class="py-3"
-                :data-applied="
-                  appliedOffer && promotionKey(appliedOffer) === promotionKey(offer)
-                    ? 'true'
-                    : 'false'
-                "
-              >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <RouterLink
-                    to="/promotion"
-                    class="inline-flex min-h-11 min-w-0 items-center gap-2 text-sm font-medium text-ink underline-offset-4 hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    <span class="break-words">{{ offer.name }}</span
-                    ><span aria-hidden="true">↗</span>
-                  </RouterLink>
-                  <DetailIcon
-                    v-if="appliedOffer && promotionKey(appliedOffer) === promotionKey(offer)"
-                    name="check"
-                    class="size-4 shrink-0 text-accent"
-                  />
-                </div>
-                <p class="text-xs font-medium text-accent">
-                  {{
-                    offer.type === 'percentage'
-                      ? t('promotions.percentOff').replace('{value}', Number(offer.value))
-                      : t('promotions.amountOff').replace('{value}', formatPrice(offer.value))
-                  }}
-                </p>
-                <p
-                  v-if="offer.description"
-                  class="mt-1 text-xs leading-relaxed text-muted break-words"
-                >
-                  {{ offer.description }}
-                </p>
-                <p v-if="offer.end_date" class="mt-1 text-xs text-muted">
-                  {{ t('promotions.endsOn') }}
-                  <time :datetime="offer.end_date">{{ formatExpiry(offer.end_date) }}</time>
-                </p>
-              </li>
-            </ul>
-            <p class="border-t border-line px-3 py-3 text-xs leading-relaxed text-muted">
-              {{ t('promotions.bestOfferHelp') }}
-            </p>
-          </details>
+              {{
+                (appliedOffer || productOffers[0]).type === 'percentage'
+                  ? `−${Number((appliedOffer || productOffers[0]).value)}%`
+                  : `−${formatPrice((appliedOffer || productOffers[0]).value)}`
+              }}
+            </span>
+          </div>
           <p
             v-if="product.short_description"
             class="mt-4 line-clamp-3 text-sm leading-7 text-muted"
           >
             {{ product.short_description }}
-          </p>
-          <p class="mt-3 text-sm text-muted" role="status">
-            {{ stockLabel }}
           </p>
           <div
             v-if="groups.length"
@@ -608,40 +574,45 @@ watch(() => route.params.slug, loadProduct)
                 }}</span>
               </div>
               <div
-                class="flex h-12 shrink-0 items-center overflow-hidden rounded-xl border border-line"
+                class="flex shrink-0 items-center gap-2"
                 role="group"
                 :aria-label="t('cart.quantity')"
               >
-                <button
+                <Button
                   type="button"
-                  class="flex h-full w-11 items-center justify-center text-accent hover:bg-accent hover:text-white focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-accent disabled:text-muted/50"
+                  variant="outline"
+                  size="icon"
+                  class="size-9 rounded-full border-line"
                   :aria-label="t('cart.decreaseQuantity')"
                   :disabled="!purchasable || purchasing || quantity <= 1"
                   @click="changeQuantity(-1)"
                 >
                   <DetailIcon name="minus" class="size-4" />
-                </button>
+                </Button>
                 <span
-                  class="w-7 text-center text-sm font-semibold tabular-nums"
+                  class="min-w-6 text-center text-sm font-semibold tabular-nums"
                   aria-live="polite"
                   >{{ quantity }}</span
                 >
-                <button
+                <Button
                   type="button"
-                  class="flex h-full w-11 items-center justify-center text-accent hover:bg-accent hover:text-white focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-accent disabled:text-muted/50"
+                  variant="outline"
+                  size="icon"
+                  class="size-9 rounded-full border-line"
                   :aria-label="t('cart.increaseQuantity')"
                   :disabled="!purchasable || purchasing || quantity >= remainingStock"
                   @click="changeQuantity(1)"
                 >
                   <DetailIcon name="plus" class="size-4" />
-                </button>
+                </Button>
               </div>
             </div>
             <div class="mt-3 grid grid-cols-2 gap-2 md:mt-5 md:gap-3">
               <Button
                 type="button"
+                variant="outline"
                 size="lg"
-                class="h-auto min-h-12 w-full min-w-0 rounded-xl px-3 text-sm whitespace-normal"
+                class="h-auto min-h-12 w-full min-w-0 rounded-xl border-accent bg-paper px-3 text-sm text-accent whitespace-normal hover:bg-accent hover:text-white"
                 :disabled="
                   purchasing || !availableVariants.length || (!!selectedVariant && !purchasable)
                 "
@@ -663,9 +634,8 @@ watch(() => route.params.slug, loadProduct)
               </Button>
               <Button
                 type="button"
-                variant="outline"
                 size="lg"
-                class="h-auto min-h-12 w-full min-w-0 rounded-xl border-accent bg-paper px-3 text-sm text-accent whitespace-normal hover:bg-accent hover:text-white"
+                class="h-auto min-h-12 w-full min-w-0 rounded-xl px-3 text-sm whitespace-normal"
                 :disabled="
                   purchasing || !availableVariants.length || (!!selectedVariant && !purchasable)
                 "

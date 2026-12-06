@@ -37,7 +37,7 @@ onMounted(async () => {
     <div class="grid gap-5 md:grid-cols-[1.4fr_1fr]">
       <section
         v-if="loading || hasProfile"
-        class="rounded-2xl bg-paper p-6 sm:p-8"
+        class="rounded-2xl border border-line bg-paper p-6 sm:p-8"
         :aria-busy="loading"
       >
         <Skeleton v-if="loading" class="h-32 w-full" />
@@ -56,7 +56,7 @@ onMounted(async () => {
           </p>
         </template>
       </section>
-      <section v-if="hasContact" class="rounded-2xl bg-paper p-6 sm:p-8">
+      <section v-if="hasContact" class="rounded-2xl border border-line bg-paper p-6 sm:p-8">
         <h2 class="store-section-title">
           <StoreIcon name="mail" class="size-5 text-accent" />{{ t('footer.contact') }}
         </h2>
@@ -82,7 +82,7 @@ onMounted(async () => {
           >
         </address>
       </section>
-      <section v-if="policyLinks.length" class="rounded-2xl bg-paper p-6 sm:p-8">
+      <section v-if="policyLinks.length" class="rounded-2xl border border-line bg-paper p-6 sm:p-8">
         <h2 class="store-section-title">
           <StoreIcon name="check" class="size-5 text-accent" />{{ t('footer.policies') }}
         </h2>
