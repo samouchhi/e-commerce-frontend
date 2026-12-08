@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { Button } from '../ui/button'
 import api from '../../services/api'
+import { invalidateProductReviews } from '../../services/productService'
 import { t } from '../../services/i18n'
 
 const props = defineProps({ productId: { type: [Number, String], required: true } })
@@ -31,6 +32,7 @@ async function submit() {
   sending.value = true
   try {
     await api.request(endpoint, { method: 'POST', body })
+    invalidateProductReviews(props.productId)
     emit('reviewed', props.productId)
   } catch (exception) {
     if (exception.status === 409) emit('reviewed', props.productId)

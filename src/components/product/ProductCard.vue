@@ -1,3 +1,48 @@
+<script>
+import { ref as vueRef } from 'vue'
+import { getCart as readSharedCart } from '../../services/cartService'
+
+// Share a single cart ref + window listener across all mounted ProductCard instances.
+const sharedCart = vueRef([])
+let cartSubscriberCount = 0
+const syncSharedCart = () => {
+  sharedCart.value = readSharedCart()
+}
+const subscribeCart = () => {
+  if (cartSubscriberCount === 0) {
+    syncSharedCart()
+    window.addEventListener('cart-updated', syncSharedCart)
+  }
+  cartSubscriberCount += 1
+}
+const unsubscribeCart = () => {
+  cartSubscriberCount = Math.max(0, cartSubscriberCount - 1)
+  if (cartSubscriberCount === 0) {
+    window.removeEventListener('cart-updated', syncSharedCart)
+  }
+}
+
+// Share a single IntersectionObserver so offscreen cards defer rating fetches until near viewport.
+const visibilityCallbacks = new WeakMap()
+let ratingObserver = null
+const getRatingObserver = () => {
+  if (ratingObserver || typeof IntersectionObserver === 'undefined') return ratingObserver
+  ratingObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const callback = visibilityCallbacks.get(entry.target)
+        visibilityCallbacks.delete(entry.target)
+        ratingObserver.unobserve(entry.target)
+        callback?.()
+      }
+    },
+    { rootMargin: '200px 0px' },
+  )
+  return ratingObserver
+}
+</script>
+
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
@@ -5,7 +50,7 @@ import { Button } from '../ui/button.js'
 import { Badge } from '../ui/badge.js'
 import StoreIcon from '../icons/StoreIcon.vue'
 import { assetUrl } from '../../services/api'
-import { addToCart, getCart } from '../../services/cartService'
+import { addToCart } from '../../services/cartService'
 import { getProductRatingSummary } from '../../services/productService'
 import { formatPrice } from '../../utils/pricing'
 import { animateFlyToCart } from '../../utils/flyToCart'
@@ -71,17 +116,19 @@ const inlineRatingSummary = computed(() => {
   }
   return null
 })
+const cardEl = ref(null)
+const isVisible = ref(false)
 const fetchedRating = ref({ average: 0, count: 0 })
 const loadRating = async (productId) => {
-  if (!productId || inlineRatingSummary.value) return
+  if (!productId || inlineRatingSummary.value || !isVisible.value) return
   const summary = await getProductRatingSummary(productId)
   if (props.product.id === productId) fetchedRating.value = summary
 }
 watch(
-  () => props.product.id,
-  (id) => {
-    fetchedRating.value = { average: 0, count: 0 }
-    void loadRating(id)
+  [() => props.product.id, isVisible],
+  ([id, visible], [prevId]) => {
+    if (id !== prevId) fetchedRating.value = { average: 0, count: 0 }
+    if (visible) void loadRating(id)
   },
   { immediate: true },
 )
@@ -89,12 +136,27 @@ const ratingSummary = computed(() => inlineRatingSummary.value || fetchedRating.
 const starFill = (starIndex) =>
   Math.round(Math.max(0, Math.min(1, ratingSummary.value.average - (starIndex - 1))) * 100)
 
-const cart = ref(getCart())
-const refreshCart = () => {
-  cart.value = getCart()
-}
-onMounted(() => window.addEventListener('cart-updated', refreshCart))
-onUnmounted(() => window.removeEventListener('cart-updated', refreshCart))
+const cart = sharedCart
+const refreshCart = syncSharedCart
+onMounted(() => {
+  subscribeCart()
+  const observer = getRatingObserver()
+  if (observer && cardEl.value) {
+    visibilityCallbacks.set(cardEl.value, () => {
+      isVisible.value = true
+    })
+    observer.observe(cardEl.value)
+  } else {
+    isVisible.value = true
+  }
+})
+onUnmounted(() => {
+  unsubscribeCart()
+  if (ratingObserver && cardEl.value) {
+    visibilityCallbacks.delete(cardEl.value)
+    ratingObserver.unobserve(cardEl.value)
+  }
+})
 
 const available = computed(() => availableVariant(selectedVariant.value))
 const anyAvailable = computed(() => variants.value.some(availableVariant))
@@ -145,7 +207,7 @@ const purchase = async (buyNow = false, event = null) => {
 </script>
 
 <template>
-  <article class="store-product-card group">
+  <article ref="cardEl" class="store-product-card group">
     <RouterLink
       :to="destination"
       class="store-product-image focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-accent"
@@ -176,6 +238,7 @@ const purchase = async (buyNow = false, event = null) => {
         :alt="product.name"
         class="max-h-full max-w-full rounded-[15px] object-contain transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none"
         loading="lazy"
+        decoding="async"
         @error="imageFailed = true"
       />
       <div v-else class="flex size-full flex-col items-center justify-center gap-2 text-muted">

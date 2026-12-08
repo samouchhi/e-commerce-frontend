@@ -61,44 +61,6 @@ const links = [
             >
           </DropdownMenuItem>
         </DropdownMenuGroup>
-        <DropdownMenuSeparator class="my-1 h-px bg-line" />
-        <DropdownMenuGroup v-if="isLoggedIn">
-          <DropdownMenuItem as-child
-            ><RouterLink to="/orders"
-              ><StoreIcon name="package" class="size-4 text-muted" />{{
-                t('profile.myOrders')
-              }}</RouterLink
-            ></DropdownMenuItem
-          >
-          <DropdownMenuItem as-child
-            ><RouterLink to="/change-password"
-              ><StoreIcon name="lock" class="size-4 text-muted" />{{
-                t('changePassword.title')
-              }}</RouterLink
-            ></DropdownMenuItem
-          >
-          <DropdownMenuItem @select="emit('logout')"
-            ><StoreIcon name="logout" class="size-4 text-muted" />{{
-              t('profile.logOut')
-            }}</DropdownMenuItem
-          >
-        </DropdownMenuGroup>
-        <DropdownMenuGroup v-else>
-          <DropdownMenuItem as-child
-            ><RouterLink to="/login"
-              ><StoreIcon name="login" class="size-4 text-muted" />{{
-                t('profile.logIn')
-              }}</RouterLink
-            ></DropdownMenuItem
-          >
-          <DropdownMenuItem as-child
-            ><RouterLink to="/login?mode=register"
-              ><StoreIcon name="user" class="size-4 text-muted" />{{
-                t('profile.createAccount')
-              }}</RouterLink
-            ></DropdownMenuItem
-          >
-        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   </div>

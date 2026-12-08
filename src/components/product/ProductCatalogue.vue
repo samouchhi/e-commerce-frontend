@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import ProductList from './ProductList.vue'
 import { Button } from '../ui/button'
@@ -14,12 +14,13 @@ import {
   productPriceRange,
 } from '../../utils/catalogue'
 import { formatPrice } from '../../utils/pricing'
-import { SliderRoot, SliderTrack, SliderRange, SliderThumb } from 'reka-ui'
+import { SliderRange, SliderRoot, SliderThumb, SliderTrack } from 'reka-ui'
 
 const props = defineProps({
   products: { type: Array, required: true },
   categories: { type: Array, default: () => [] },
   promotions: Boolean,
+  title: { type: String, default: '' },
 })
 const route = useRoute()
 const router = useRouter()
@@ -73,11 +74,10 @@ const layout = computed({
   get: () => state.value.layout,
   set: (value) => updateState({ layout: value }),
 })
-const page = computed({
-  get: () => state.value.page,
-  set: (value) => updateState({ page: value }),
-})
-const pageSize = 12
+const pageSize = 10
+const visibleCount = ref(pageSize)
+const loadMoreSentinel = ref(null)
+let loadMoreObserver
 const sortOptions = computed(() => [
   { value: 'best-seller', label: t('products.bestSeller') },
   { value: 'new-arrival', label: t('products.newArrival') },
@@ -97,24 +97,33 @@ const filtered = computed(() =>
     sort: sort.value,
   }),
 )
-const pageCount = computed(() => Math.ceil(filtered.value.length / pageSize))
-const currentPage = computed(() => Math.min(page.value, Math.max(1, pageCount.value)))
-const visible = computed(() =>
-  filtered.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize),
+const visible = computed(() => filtered.value.slice(0, visibleCount.value))
+const hasMore = computed(() => visibleCount.value < filtered.value.length)
+const loadMore = () => {
+  if (!hasMore.value) return
+  visibleCount.value = Math.min(filtered.value.length, visibleCount.value + pageSize)
+}
+const observeLoadMore = () => {
+  loadMoreObserver?.disconnect()
+  if (typeof IntersectionObserver === 'undefined' || !loadMoreSentinel.value || !hasMore.value)
+    return
+  loadMoreObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMore()
+    },
+    { rootMargin: '250px 0px' },
+  )
+  loadMoreObserver.observe(loadMoreSentinel.value)
+}
+watch(
+  [selectedCategory, query, sort, priceRange, inStock, onSale, () => props.products.length],
+  () => {
+    visibleCount.value = pageSize
+  },
 )
-const pages = computed(() =>
-  Array.from(
-    { length: Math.min(pageCount.value, 5) },
-    (_, index) =>
-      Math.min(Math.max(1, currentPage.value - 2), Math.max(1, pageCount.value - 4)) + index,
-  ),
-)
-const countLabel = computed(() =>
-  t('store.showing')
-    .replace('{from}', filtered.value.length ? (currentPage.value - 1) * pageSize + 1 : 0)
-    .replace('{to}', Math.min(currentPage.value * pageSize, filtered.value.length))
-    .replace('{count}', filtered.value.length),
-)
+watch([loadMoreSentinel, hasMore], () => {
+  void nextTick(observeLoadMore)
+})
 const categoryTo = (id) => ({
   path: route.path,
   query: catalogQueryFromState(
@@ -139,64 +148,228 @@ const goToPage = (value) => {
   document.getElementById('catalogue-results')?.scrollIntoView({ block: 'start' })
   document.getElementById('catalogue-results')?.focus({ preventScroll: true })
 }
+
+const categoryStripRef = ref(null)
+const canScrollLeft = ref(false)
+const canScrollRight = ref(false)
+const isDraggingStrip = ref(false)
+let dragStartX = 0
+let dragStartScrollLeft = 0
+let didDragStrip = false
+let stripResizeObserver
+
+const updateCategoryFade = () => {
+  const el = categoryStripRef.value
+  if (!el) {
+    canScrollLeft.value = false
+    canScrollRight.value = false
+    return
+  }
+  canScrollLeft.value = el.scrollLeft > 4
+  canScrollRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
+}
+
+const handleCategoryWheel = (event) => {
+  const el = categoryStripRef.value
+  if (!el || el.scrollWidth <= el.clientWidth) return
+  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+    event.preventDefault()
+    el.scrollLeft += event.deltaY
+    updateCategoryFade()
+  }
+}
+
+const startCategoryDrag = (event) => {
+  if (event.pointerType === 'touch' || event.button !== 0) return
+  const el = categoryStripRef.value
+  if (!el || el.scrollWidth <= el.clientWidth) return
+  isDraggingStrip.value = true
+  didDragStrip = false
+  dragStartX = event.clientX
+  dragStartScrollLeft = el.scrollLeft
+}
+
+const moveCategoryDrag = (event) => {
+  if (!isDraggingStrip.value) return
+  const el = categoryStripRef.value
+  if (!el) return
+  const delta = event.clientX - dragStartX
+  if (Math.abs(delta) > 5) didDragStrip = true
+  el.scrollLeft = dragStartScrollLeft - delta
+  updateCategoryFade()
+}
+
+const endCategoryDrag = () => {
+  isDraggingStrip.value = false
+}
+
+const handleCategoryClickCapture = (event) => {
+  if (didDragStrip) {
+    event.preventDefault()
+    event.stopPropagation()
+    didDragStrip = false
+  }
+}
+
+const categoryFadeStyle = computed(() => {
+  if (canScrollLeft.value && canScrollRight.value) {
+    const mask = 'linear-gradient(to right, transparent, black 20px, black calc(100% - 24px), transparent)'
+    return { maskImage: mask, WebkitMaskImage: mask }
+  }
+  if (canScrollRight.value) {
+    const mask = 'linear-gradient(to right, black calc(100% - 24px), transparent)'
+    return { maskImage: mask, WebkitMaskImage: mask }
+  }
+  if (canScrollLeft.value) {
+    const mask = 'linear-gradient(to right, transparent, black 20px, black)'
+    return { maskImage: mask, WebkitMaskImage: mask }
+  }
+  return {}
+})
+
+const scrollActiveCategoryIntoView = async () => {
+  await nextTick()
+  const el = categoryStripRef.value
+  if (!el) return
+  el.querySelector('[aria-current="page"]')?.scrollIntoView({
+    behavior: 'smooth',
+    inline: 'center',
+    block: 'nearest',
+  })
+  updateCategoryFade()
+}
+
+watch(
+  () => props.categories.length,
+  async () => {
+    await nextTick()
+    updateCategoryFade()
+  },
+)
+
+watch(selectedCategory, () => {
+  void scrollActiveCategoryIntoView()
+})
+
+onMounted(() => {
+  updateCategoryFade()
+  observeLoadMore()
+  if (typeof ResizeObserver !== 'undefined' && categoryStripRef.value) {
+    stripResizeObserver = new ResizeObserver(updateCategoryFade)
+    stripResizeObserver.observe(categoryStripRef.value)
+  }
+  window.addEventListener('pointermove', moveCategoryDrag)
+  window.addEventListener('pointerup', endCategoryDrag)
+  window.addEventListener('pointercancel', endCategoryDrag)
+})
+
+onUnmounted(() => {
+  stripResizeObserver?.disconnect()
+  loadMoreObserver?.disconnect()
+  window.removeEventListener('pointermove', moveCategoryDrag)
+  window.removeEventListener('pointerup', endCategoryDrag)
+  window.removeEventListener('pointercancel', endCategoryDrag)
+})
 </script>
 
 <template>
+  <h1 v-if="title" class="!mx-auto !mt-0 !mb-4 text-center">{{ title }}</h1>
+  <div
+    class="mb-4 flex min-w-0 items-center gap-2 rounded-full border border-white/70 bg-white/70 p-1.5 shadow-[0_10px_28px_-8px_rgba(17,17,17,0.16),0_2px_8px_rgba(17,17,17,0.06),inset_0_1px_1.5px_rgba(255,255,255,0.92),inset_0_-1px_1px_rgba(17,17,17,0.05)] backdrop-blur-2xl backdrop-saturate-180"
+  >
+    <label class="flex min-w-0 flex-1 items-center gap-2 pl-3 pr-1">
+      <span class="sr-only">{{ t('products.search') }}</span>
+      <StoreIcon name="search" class="size-4 shrink-0 text-muted" />
+      <input
+        id="product-search"
+        v-model="query"
+        type="search"
+        :placeholder="t('store.searchPlaceholder')"
+        class="min-h-9 w-full min-w-0 bg-transparent text-xs text-ink placeholder:text-muted/80 outline-none sm:min-h-10 sm:text-sm"
+      />
+      <button
+        v-if="query.trim()"
+        type="button"
+        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-ink/10 text-ink transition-colors hover:bg-ink/20"
+        :aria-label="t('products.clearFilters')"
+        @click="query = ''"
+      >
+        <span aria-hidden="true" class="text-sm leading-none">×</span>
+      </button>
+    </label>
+    <span class="h-6 w-px shrink-0 bg-ink/10" aria-hidden="true" />
+    <label
+      class="flex shrink-0 items-center text-xs font-medium"
+      :aria-label="t('products.sort')"
+    >
+      <span class="sr-only">{{ t('products.sort') }}</span>
+      <NativeSelect
+        id="product-sort"
+        v-model="sort"
+        class="min-h-9 max-w-36 rounded-full border-0 bg-white/80 px-3 text-xs font-semibold text-ink shadow-[0_1px_4px_rgba(17,17,17,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] ring-1 ring-black/5 sm:min-h-10 sm:max-w-44 sm:px-3.5 sm:text-sm"
+      >
+        <option v-for="option in sortOptions" :key="option.value" :value="option.value">
+          {{ option.label }}
+        </option>
+      </NativeSelect>
+    </label>
+  </div>
   <nav
     v-if="categories.length"
-    class="my-6 flex flex-wrap gap-2"
+    ref="categoryStripRef"
+    class="mb-6 flex min-w-0 select-none items-center gap-1.5 overflow-x-auto py-0.5 touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    :class="
+      canScrollLeft || canScrollRight
+        ? isDraggingStrip
+          ? 'cursor-grabbing'
+          : 'cursor-grab'
+        : ''
+    "
+    :style="categoryFadeStyle"
     :aria-label="t('products.shopByCategory')"
+    @scroll.passive="updateCategoryFade"
+    @wheel="handleCategoryWheel"
+    @pointerdown="startCategoryDrag"
+    @click.capture="handleCategoryClickCapture"
   >
-    <span
-      v-if="promotions"
-      class="inline-flex min-h-11 items-center pr-1 text-xs font-medium text-muted"
-      ><StoreIcon name="grid" class="size-4" /><span class="sr-only">{{
-        t('nav.category')
-      }}</span></span
+    <RouterLink
+      :to="categoryTo(null)"
+      replace
+      draggable="false"
+      :aria-current="selectedCategory === null ? 'page' : undefined"
+      class="inline-flex min-h-9 shrink-0 items-center justify-center rounded-full px-4 text-xs font-semibold no-underline transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-10 sm:px-5 sm:text-sm"
+      :class="
+        selectedCategory === null
+          ? 'bg-ink text-white shadow-xs'
+          : 'bg-accent-soft text-ink hover:bg-line/70'
+      "
+      >{{ t('products.all') }}</RouterLink
     >
-    <Button
-      as-child
-      :variant="selectedCategory === null ? 'default' : 'outline'"
-      class="min-h-11 rounded-full px-5"
-      ><RouterLink
-        :to="categoryTo(null)"
-        replace
-        :aria-current="selectedCategory === null ? 'page' : undefined"
-        ><StoreIcon name="grid" />{{ t('products.all') }}</RouterLink
-      ></Button
-    >
-    <Button
+    <RouterLink
       v-for="category in categories"
       :key="category.id"
-      as-child
-      :variant="selectedCategory === Number(category.id) ? 'default' : 'outline'"
-      class="h-auto min-h-11 max-w-full rounded-full px-5 whitespace-normal"
-      ><RouterLink
-        :to="categoryTo(category.id)"
-        replace
-        :aria-current="selectedCategory === Number(category.id) ? 'page' : undefined"
-        >{{ category.name }}</RouterLink
-      ></Button
+      :to="categoryTo(category.id)"
+      replace
+      draggable="false"
+      :aria-current="selectedCategory === Number(category.id) ? 'page' : undefined"
+      class="inline-flex min-h-9 shrink-0 items-center justify-center rounded-full px-4 text-xs font-semibold whitespace-nowrap no-underline transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-10 sm:px-5 sm:text-sm"
+      :class="
+        selectedCategory === Number(category.id)
+          ? 'bg-ink text-white shadow-xs'
+          : 'bg-accent-soft text-ink hover:bg-line/70'
+      "
+      >{{ category.name }}</RouterLink
     >
   </nav>
+  <slot name="after-categories" />
   <div
     class="grid items-start gap-7"
     :class="{ 'lg:grid-cols-[220px_minmax(0,1fr)]': !promotions }"
   >
-    <div v-if="!promotions">
-      <Button
-        variant="outline"
-        class="mb-3 min-h-11 w-full lg:hidden"
-        :aria-expanded="filtersOpen"
-        aria-controls="catalogue-filters"
-        @click="filtersOpen = !filtersOpen"
-        ><StoreIcon name="filters" />{{ t('store.filters')
-        }}<StoreIcon name="down" :class="{ 'rotate-180': filtersOpen }"
-      /></Button>
+    <div v-if="!promotions" class="hidden lg:block">
       <aside
         id="catalogue-filters"
-        class="rounded-2xl bg-paper p-5 lg:block"
-        :class="filtersOpen ? 'block' : 'hidden'"
+        class="rounded-2xl bg-paper p-5"
         :aria-label="t('store.filters')"
       >
         <div class="mb-4 flex items-center justify-between gap-3 border-b border-line pb-3">
@@ -212,7 +385,7 @@ const goToPage = (value) => {
             <StoreIcon name="refresh" class="size-4" />
           </button>
         </div>
-        <fieldset class="border-b border-line pb-5">
+        <fieldset>
           <legend class="text-sm font-semibold">{{ t('store.priceRange') }}</legend>
           <SliderRoot
             v-model="priceRange"
@@ -246,19 +419,6 @@ const goToPage = (value) => {
             >
           </div>
         </fieldset>
-        <fieldset class="border-b border-line py-4">
-          <legend class="pt-4 text-sm font-semibold">{{ t('store.availability') }}</legend>
-          <label class="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-muted"
-            ><input v-model="inStock" type="checkbox" class="size-4 accent-accent" />{{
-              t('productDetail.inStock')
-            }}</label
-          >
-        </fieldset>
-        <label class="mt-3 flex min-h-11 cursor-pointer items-center gap-3 text-sm text-muted"
-          ><input v-model="onSale" type="checkbox" class="size-4 accent-accent" />{{
-            t('store.onSale')
-          }}</label
-        >
       </aside>
     </div>
     <section
@@ -266,65 +426,6 @@ const goToPage = (value) => {
       class="min-w-0 scroll-mt-44 focus-visible:outline-2 focus-visible:outline-accent"
       tabindex="-1"
     >
-      <div class="mb-5 flex flex-wrap items-center gap-3">
-        <p class="mr-auto text-xs text-muted sm:text-sm" role="status">{{ countLabel }}</p>
-        <label class="flex min-w-0 items-center gap-2 text-xs font-medium"
-          ><StoreIcon name="filters" class="size-4 text-muted" /><span class="sr-only">{{
-            t('products.sort')
-          }}</span
-          ><NativeSelect id="product-sort" v-model="sort" class="min-h-11 max-w-48 text-xs"
-            ><option v-for="option in sortOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option></NativeSelect
-          ></label
-        >
-        <div v-if="filtered.length > 4" class="flex gap-1" :aria-label="t('store.grid')">
-          <Button
-            type="button"
-            :variant="layout === 'grid' ? 'default' : 'outline'"
-            size="icon"
-            class="size-11"
-            :aria-label="t('store.grid')"
-            :aria-pressed="layout === 'grid'"
-            @click="layout = 'grid'"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              aria-hidden="true"
-            >
-              <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" /></svg
-          ></Button>
-          <Button
-            type="button"
-            :variant="layout === 'list' ? 'default' : 'outline'"
-            size="icon"
-            class="size-11"
-            :aria-label="t('store.list')"
-            :aria-pressed="layout === 'list'"
-            @click="layout = 'list'"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              aria-hidden="true"
-            >
-              <path d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1" /></svg
-          ></Button>
-        </div>
-      </div>
-      <label
-        class="mb-5 flex items-center gap-3 rounded-xl border border-line bg-paper pl-4 focus-within:outline-2 focus-within:outline-accent"
-        ><span class="sr-only">{{ t('products.search') }}</span
-        ><StoreIcon name="search" class="size-4 shrink-0 text-muted" /><input
-          id="product-search"
-          v-model="query"
-          type="search"
-          :placeholder="t('store.searchPlaceholder')"
-          class="min-h-12 w-full min-w-0 rounded-xl bg-transparent pr-4 text-sm outline-none"
-      /></label>
       <Empty v-if="!visible.length" class="min-h-64 rounded-xl"
         ><span class="store-icon-tile"><StoreIcon name="search" class="size-5" /></span
         ><EmptyTitle>{{
@@ -336,47 +437,21 @@ const goToPage = (value) => {
           t('products.clearFilters')
         }}</Button></Empty
       >
-      <ProductList
-        v-else
-        :products="visible"
-        :show-description="layout === 'list'"
-        :class="{ 'store-product-list': layout === 'list' }"
-      />
-      <nav
-        v-if="pageCount > 1"
-        class="mt-8 flex flex-wrap justify-center gap-2"
-        :aria-label="t('store.page').replace('{page}', currentPage)"
-      >
-        <Button
-          variant="outline"
-          size="icon"
-          class="size-11"
-          :disabled="currentPage === 1"
-          :aria-label="t('store.previous')"
-          @click="goToPage(currentPage - 1)"
-          ><StoreIcon name="back"
-        /></Button>
-        <Button
-          v-for="number in pages"
-          :key="number"
-          :variant="number === currentPage ? 'default' : 'outline'"
-          size="icon"
-          class="size-11"
-          :aria-current="number === currentPage ? 'page' : undefined"
-          :aria-label="t('store.page').replace('{page}', number)"
-          @click="goToPage(number)"
-          >{{ number }}</Button
+      <slot v-else name="results" :products="filtered" :visible="visible">
+        <ProductList
+          :products="visible"
+          :show-description="layout === 'list'"
+          :class="{ 'store-product-list': layout === 'list' }"
+        />
+        <div
+          v-if="hasMore"
+          ref="loadMoreSentinel"
+          class="mt-6 flex justify-center py-2"
+          aria-hidden="true"
         >
-        <Button
-          variant="outline"
-          size="icon"
-          class="size-11"
-          :disabled="currentPage === pageCount"
-          :aria-label="t('store.next')"
-          @click="goToPage(currentPage + 1)"
-          ><StoreIcon name="arrow"
-        /></Button>
-      </nav>
+          <span class="size-5 animate-spin rounded-full border-2 border-line border-t-ink" />
+        </div>
+      </slot>
     </section>
   </div>
 </template>

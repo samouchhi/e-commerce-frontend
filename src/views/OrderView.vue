@@ -1,6 +1,6 @@
 <script setup>
 import OrderReviewForm from '../components/product/OrderReviewForm.vue'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { StepperRoot, StepperItem, StepperIndicator, StepperTitle, StepperSeparator } from 'reka-ui'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs.js'
@@ -8,10 +8,14 @@ import { Button } from '../components/ui/button.js'
 import { Badge } from '../components/ui/badge.js'
 import { Separator } from '../components/ui/field.js'
 import { Alert, AlertTitle, Empty, EmptyTitle, Skeleton } from '../components/ui/feedback.js'
+import { clearSession, isAuthenticated } from '../services/authService'
 import {
   canResumeOrderPayment,
-  generateOrderPayment,
+  effectivePaymentStatus,
+  getGuestOrders,
+  getGuestOrderToken,
   getOrders,
+  updateGuestOrder,
   verifyOrderPayment,
 } from '../services/orderService'
 import { formatPrice } from '../utils/pricing'
@@ -31,23 +35,17 @@ const finishReview = (productId) => {
   if (reviewItem.value?.product_id === productId) reviewItem.value = null
 }
 
+const isLoggedIn = ref(isAuthenticated())
 const orders = ref([])
 const isLoading = ref(true)
 const errorMessage = ref('')
 const requestInFlight = ref(false)
-const paymentDialogOpen = ref(false)
-const activePaymentOrder = ref(null)
-const paymentDetails = ref(null)
-const paymentError = ref('')
-const paymentWarning = ref('')
-const paymentCompleted = ref(false)
-const isGeneratingPayment = ref(false)
-const isVerifyingPayment = ref(false)
-let paymentTimer
-let paymentController
-let paymentSession = 0
+const now = ref(Date.now())
+let expiryTicker
+let pageUnmounted = false
 const router = useRouter()
 const deliveryFilter = ref('all')
+
 const icons = {
   clock: 'M12 8v4l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   box: 'm4 7.5 8-4.5 8 4.5v9L12 21l-8-4.5ZM4 7.5l8 4.5 8-4.5M12 12v9M8 5.25l8 4.5',
@@ -59,6 +57,7 @@ const icons = {
   arrow: 'M5 12h14m-6-6 6 6-6 6',
   calendar: 'M8 3v4M16 3v4M4 10h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1Z',
   refresh: 'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1',
+  alert: 'M12 9v4m0 4h.01M10.3 3.9 1.8 18.2A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z',
 }
 const iconClass = 'size-5 shrink-0 fill-none stroke-current stroke-[1.5]'
 const shippingSteps = [
@@ -68,11 +67,15 @@ const shippingSteps = [
 ]
 const shippingStep = (status) =>
   shippingSteps.findIndex((step) => step.value === statusValue(status)) + 1
+
 const filterOptions = computed(() => [
-  { value: 'all', label: t('orders.all'), icon: 'box' },
-  { value: 'progress', label: t('orders.inProgress'), icon: 'clock' },
-  { value: 'shipped', label: t('orders.shipped'), icon: 'truck' },
+  { value: 'all', label: t('products.all') },
+  { value: 'pending', label: t('orders.status.pending') },
+  { value: 'progress', label: t('orders.inProgress') },
+  { value: 'shipped', label: t('orders.shipped') },
+  { value: 'expired', label: t('orders.expired') },
 ])
+
 const withValues = (key, values) =>
   Object.entries(values).reduce(
     (message, [name, value]) => message.replace(`{${name}}`, value),
@@ -82,6 +85,7 @@ const itemCount = (count) =>
   withValues(count === 1 ? 'orders.itemCount' : 'orders.itemsCount', { count })
 const orderCount = (count) =>
   withValues(count === 1 ? 'orders.orderCount' : 'orders.ordersCount', { count })
+
 const formatDate = (date) => {
   const timestamp = date ? Date.parse(date) : NaN
   return Number.isNaN(timestamp)
@@ -92,16 +96,21 @@ const formatDate = (date) => {
         timeZone: import.meta.env.VITE_TIME_ZONE || 'Asia/Phnom_Penh',
       }).format(new Date(timestamp))
 }
+
 const statusValue = (status) =>
   String((typeof status === 'object' ? status?.value || status?.name : status) || '')
     .trim()
     .toLowerCase()
+
+const paymentStatus = (order) => effectivePaymentStatus(order, now.value)
+
 const statusLabel = (status) => {
   const value = statusValue(status)
   return value && t(`orders.status.${value}`) !== `orders.status.${value}`
     ? t(`orders.status.${value}`)
     : t('orders.unknown')
 }
+
 const statusVariant = (status) => {
   const value = statusValue(status)
   if (value === 'paid' || value === 'shipped') return 'success'
@@ -109,103 +118,80 @@ const statusVariant = (status) => {
   if (value === 'processing' || value === 'pending') return 'warning'
   return 'outline'
 }
+
 const hasPaymentStatus = (order) =>
   order && Object.prototype.hasOwnProperty.call(order, 'payment_status')
-const stopPaymentSession = () => {
-  paymentSession += 1
-  clearTimeout(paymentTimer)
-  paymentTimer = undefined
-  paymentController?.abort()
-  paymentController = undefined
-  isVerifyingPayment.value = false
+
+const remainingPaymentSeconds = (order) => {
+  if (paymentStatus(order) !== 'pending') return null
+  const rawExpiry = order?.payment_expires_at || order?.expires_at
+  if (!rawExpiry) return null
+  const deadline = Date.parse(rawExpiry)
+  if (!Number.isFinite(deadline)) return null
+  return Math.max(0, Math.ceil((deadline - now.value) / 1000))
 }
-const schedulePaymentCheck = (delay = 3000) => {
-  clearTimeout(paymentTimer)
-  if (paymentDialogOpen.value && !paymentCompleted.value)
-    paymentTimer = setTimeout(checkResumedPayment, delay)
+
+const formatCountdown = (seconds) => {
+  const totalSeconds = Math.max(0, Number(seconds) || 0)
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const secs = totalSeconds % 60
+  const mm = String(minutes).padStart(2, '0')
+  const ss = String(secs).padStart(2, '0')
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`
 }
-const checkResumedPayment = async () => {
-  const order = activePaymentOrder.value
-  if (!paymentDialogOpen.value || !order?.id || isVerifyingPayment.value) return
-  clearTimeout(paymentTimer)
-  const session = paymentSession
-  const controller = new AbortController()
-  paymentController = controller
-  isVerifyingPayment.value = true
-  let nextDelay = 3000
-  try {
-    const result = await verifyOrderPayment(order.id, { signal: controller.signal })
-    if (!paymentDialogOpen.value || session !== paymentSession) return
-    paymentError.value = ''
-    if (result.success === true && statusValue(result.status) === 'paid') {
-      order.payment_status = result.status
-      paymentCompleted.value = true
-      stopPaymentSession()
-      return
-    }
-    if (statusValue(result.status) === 'expired') {
-      paymentWarning.value = t('checkout.qrExpiredStartNew')
-      paymentDetails.value = null
-      stopPaymentSession()
-      return
-    }
-  } catch (error) {
-    if (!paymentDialogOpen.value || session !== paymentSession || error.name === 'AbortError')
-      return
-    if ([401, 403, 404, 409, 422].includes(error.status)) {
-      paymentError.value = t('checkout.paymentCheckError')
-      stopPaymentSession()
-      return
-    }
-    nextDelay = error.status === 429 ? 30000 : 3000
-    paymentError.value =
-      error.status === 429
-        ? t('checkout.paymentRateLimited')
-        : t('checkout.paymentUnavailableRetry')
-  } finally {
-    if (session === paymentSession) {
-      paymentController = undefined
-      isVerifyingPayment.value = false
-      schedulePaymentCheck(nextDelay)
+
+const canPayOrder = (order) => canResumeOrderPayment(order, now.value)
+
+const openPayment = (order) => {
+  if (!canPayOrder(order)) return
+  router.push({
+    name: 'checkout-payment',
+    params: { orderId: order.id },
+    state: {
+      orderNumber: order.order_number || `#${order.id}`,
+      amount: Number(order.total_amount || 0),
+      from: '/orders',
+    },
+  })
+}
+
+const hasActivePendingExpiry = computed(() =>
+  orders.value.some((order) => {
+    const remaining = remainingPaymentSeconds(order)
+    return remaining !== null && remaining > 0
+  }),
+)
+
+const stopExpiryTicker = () => {
+  clearInterval(expiryTicker)
+  expiryTicker = undefined
+}
+
+const syncExpiredGuestOrders = () => {
+  if (isLoggedIn.value) return
+  for (const order of orders.value) {
+    if (statusValue(order.payment_status) === 'pending' && paymentStatus(order) === 'expired') {
+      order.payment_status = 'expired'
+      updateGuestOrder(order.id, { payment_status: 'expired' })
     }
   }
 }
-const resumePayment = async (order = activePaymentOrder.value) => {
-  if (!canResumeOrderPayment(order) || isGeneratingPayment.value) return
-  stopPaymentSession()
-  activePaymentOrder.value = order
-  paymentDialogOpen.value = true
-  paymentDetails.value = null
-  paymentError.value = ''
-  paymentWarning.value = ''
-  paymentCompleted.value = false
-  isGeneratingPayment.value = true
-  const session = paymentSession
-  try {
-    const payment = await generateOrderPayment(order.id)
-    if (!paymentDialogOpen.value || session !== paymentSession) return
-    paymentDetails.value = payment
-    schedulePaymentCheck()
-  } catch {
-    if (!paymentDialogOpen.value || session !== paymentSession) return
-    paymentError.value = t('checkout.khqrError')
-  } finally {
-    if (session === paymentSession) isGeneratingPayment.value = false
-  }
-}
-const closePaymentDialog = () => {
-  stopPaymentSession()
-  paymentDialogOpen.value = false
-  activePaymentOrder.value = null
-  paymentDetails.value = null
-  paymentError.value = ''
-  paymentWarning.value = ''
-  paymentCompleted.value = false
-  isGeneratingPayment.value = false
-}
-const handlePaymentDialogOpen = (open) => {
-  if (!open) closePaymentDialog()
-}
+
+watch(
+  hasActivePendingExpiry,
+  (active) => {
+    stopExpiryTicker()
+    if (!active) return
+    expiryTicker = setInterval(() => {
+      now.value = Date.now()
+      syncExpiredGuestOrders()
+      if (!hasActivePendingExpiry.value) stopExpiryTicker()
+    }, 1000)
+  },
+  { immediate: true },
+)
+
 const lineTotal = (item) => Number(item.price || 0) * Number(item.quantity || 0)
 const shippingCostLabel = (cost) =>
   cost === null || cost === undefined || cost === ''
@@ -215,35 +201,92 @@ const shippingCostLabel = (cost) =>
       : formatPrice(cost)
 const variantLabel = (item) =>
   item.variant_name || (typeof item.variant === 'object' ? item.variant?.name : item.variant) || ''
+
+const isInProgressOrder = (order) => {
+  const payment = paymentStatus(order)
+  return payment !== 'pending' && payment !== 'expired' && statusValue(order.shipping_status) !== 'shipped'
+}
+
+const isShippedOrder = (order) =>
+  paymentStatus(order) !== 'expired' && statusValue(order.shipping_status) === 'shipped'
+
 const filterCounts = computed(() => ({
   all: orders.value.length,
-  progress: orders.value.filter((order) => statusValue(order.shipping_status) !== 'shipped').length,
-  shipped: orders.value.filter((order) => statusValue(order.shipping_status) === 'shipped').length,
+  pending: orders.value.filter((order) => paymentStatus(order) === 'pending').length,
+  progress: orders.value.filter(isInProgressOrder).length,
+  shipped: orders.value.filter(isShippedOrder).length,
+  expired: orders.value.filter((order) => paymentStatus(order) === 'expired').length,
 }))
-const filteredOrders = computed(() =>
-  deliveryFilter.value === 'all'
-    ? orders.value
-    : orders.value.filter((order) =>
-        deliveryFilter.value === 'shipped'
-          ? statusValue(order.shipping_status) === 'shipped'
-          : statusValue(order.shipping_status) !== 'shipped',
-      ),
-)
+
+const filteredOrders = computed(() => {
+  if (deliveryFilter.value === 'all') return orders.value
+  if (deliveryFilter.value === 'pending')
+    return orders.value.filter((order) => paymentStatus(order) === 'pending')
+  if (deliveryFilter.value === 'expired')
+    return orders.value.filter((order) => paymentStatus(order) === 'expired')
+  if (deliveryFilter.value === 'shipped') return orders.value.filter(isShippedOrder)
+  return orders.value.filter(isInProgressOrder)
+})
+
 const selectedFilterLabel = computed(
   () =>
     filterOptions.value.find((option) => option.value === deliveryFilter.value)?.label ||
     t('orders.all'),
 )
+
+const syncPendingGuestOrders = async () => {
+  const pendingOrders = orders.value.filter(
+    (order) => paymentStatus(order) === 'pending' && Boolean(getGuestOrderToken(order.id)),
+  )
+  if (!pendingOrders.length) return
+
+  let updated = false
+  await Promise.all(
+    pendingOrders.map(async (order) => {
+      try {
+        const result = await verifyOrderPayment(order.id)
+        if (pageUnmounted) return
+        const nextStatus = statusValue(result?.status)
+        if (nextStatus === 'paid' || nextStatus === 'expired') {
+          updated = true
+        }
+      } catch (error) {
+        if (pageUnmounted) return
+        if (error?.status === 409 || /expired/i.test(error?.message || '')) {
+          updateGuestOrder(order.id, { payment_status: 'expired' })
+          updated = true
+        }
+      }
+    }),
+  )
+
+  if (!pageUnmounted && !isLoggedIn.value && updated) {
+    now.value = Date.now()
+    orders.value = getGuestOrders(now.value)
+  }
+}
+
 const loadOrders = async () => {
   if (requestInFlight.value) return
   requestInFlight.value = true
   isLoading.value = true
   errorMessage.value = ''
+  now.value = Date.now()
+  isLoggedIn.value = isAuthenticated()
+
   try {
-    orders.value = await getOrders()
+    if (isLoggedIn.value) {
+      orders.value = await getOrders()
+    } else {
+      orders.value = getGuestOrders(now.value)
+      void syncPendingGuestOrders()
+    }
   } catch (error) {
     if (error.status === 401) {
-      router.push({ name: 'login', query: { redirect: '/orders' } })
+      clearSession()
+      isLoggedIn.value = false
+      orders.value = getGuestOrders(now.value)
+      void syncPendingGuestOrders()
       return
     }
     errorMessage.value = t('orders.loadError')
@@ -252,30 +295,51 @@ const loadOrders = async () => {
     isLoading.value = false
   }
 }
-onMounted(loadOrders)
-onUnmounted(stopPaymentSession)
+
+const handleOrdersSync = () => {
+  const authed = isAuthenticated()
+  if (authed !== isLoggedIn.value) {
+    void loadOrders()
+  } else if (!authed) {
+    now.value = Date.now()
+    orders.value = getGuestOrders(now.value)
+  }
+}
+
+onMounted(() => {
+  void loadOrders()
+  window.addEventListener('auth-updated', handleOrdersSync)
+  window.addEventListener('storage', handleOrdersSync)
+})
+
+onUnmounted(() => {
+  pageUnmounted = true
+  stopExpiryTicker()
+  window.removeEventListener('auth-updated', handleOrdersSync)
+  window.removeEventListener('storage', handleOrdersSync)
+})
 </script>
 
 <template>
   <main
     id="main-content"
     tabindex="-1"
-    class="mx-auto max-w-[1040px] px-5 py-8 pb-16 sm:px-8 sm:py-12"
+    class="mx-auto w-full min-w-0 max-w-[1040px] px-5 py-8 pb-28 sm:px-8 sm:py-12 md:pb-16"
   >
-    <header class="mb-7 flex items-center justify-between gap-4 sm:mb-9">
-      <div class="flex min-w-0 items-center gap-3">
-        <h1 class="m-0">{{ t('orders.title') }}</h1>
+    <header class="relative mb-5 flex min-h-11 items-center justify-center sm:mb-8">
+      <h1 class="!m-0 text-center">
+        {{ t('footer.myOrder') }}
         <span
           v-if="!isLoading && !errorMessage"
-          class="rounded-lg bg-accent-soft px-2.5 py-1 text-sm font-semibold tabular-nums"
-          >{{ orders.length }}</span
+          class="text-lg font-medium text-muted tabular-nums sm:text-xl"
+          >({{ orders.length }})</span
         >
-      </div>
+      </h1>
       <Button
         as-child
         variant="outline"
         size="icon"
-        class="size-11 shrink-0 rounded-full"
+        class="absolute right-0 size-11 shrink-0 rounded-full"
         :title="t('orders.back')"
       >
         <RouterLink to="/products" :aria-label="t('orders.back')">
@@ -339,22 +403,19 @@ onUnmounted(stopPaymentSession)
         ></RouterLink>
       </Button>
     </Empty>
-    <Tabs v-else v-model="deliveryFilter">
+    <Tabs v-else v-model="deliveryFilter" class="w-full min-w-0">
       <TabsList
         :aria-label="t('orders.filterByDelivery')"
-        class="flex w-full gap-0 sm:w-fit sm:gap-1"
+        class="flex w-full max-w-full min-w-0 items-center gap-1.5 overflow-x-auto rounded-none bg-transparent p-0 py-0.5 touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <TabsTrigger
           v-for="option in filterOptions"
           :key="option.value"
           :value="option.value"
           :aria-label="`${option.label}: ${orderCount(filterCounts[option.value])}`"
-          class="flex-1 flex-col gap-1.5 px-2 py-2 text-xs sm:flex-none sm:flex-row sm:gap-2 sm:px-4 sm:text-sm"
+          class="min-h-9 shrink-0 gap-1.5 rounded-full bg-accent-soft px-3.5 py-1.5 text-xs font-semibold text-ink shadow-none transition-all duration-150 hover:bg-line/70 hover:text-ink data-[state=active]:bg-ink data-[state=active]:text-white data-[state=active]:shadow-xs sm:min-h-10 sm:px-4 sm:text-sm"
         >
-          <svg :class="[iconClass, 'size-4']" viewBox="0 0 24 24" aria-hidden="true">
-            <path :d="icons[option.icon]" />
-          </svg>
-          <span class="inline-flex items-center gap-1.5"
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap"
             >{{ option.label
             }}<span class="text-xs tabular-nums opacity-70" aria-hidden="true">{{
               filterCounts[option.value]
@@ -371,7 +432,10 @@ onUnmounted(stopPaymentSession)
         }}
       </p>
       <TabsContent v-for="option in filterOptions" :key="option.value" :value="option.value">
-        <Empty v-if="!filteredOrders.length" class="min-h-64 gap-5 rounded-2xl border-solid">
+        <Empty
+          v-if="!filteredOrders.length"
+          class="min-h-60 gap-4 rounded-2xl border-solid px-4 text-center sm:min-h-64 sm:gap-5"
+        >
           <svg :class="[iconClass, 'size-9 text-muted']" viewBox="0 0 24 24" aria-hidden="true">
             <path :d="icons.box" />
           </svg>
@@ -382,31 +446,30 @@ onUnmounted(stopPaymentSession)
             t('orders.showAll')
           }}</Button>
         </Empty>
-        <div v-else class="grid gap-4">
-          <article
-            v-for="(order, index) in filteredOrders"
-            :key="order.id || order.order_number"
-            class="min-w-0 overflow-hidden rounded-2xl bg-paper ring-1 ring-line/60"
-            :aria-labelledby="`order-${order.id || index}`"
-          >
-            <details class="group/order" :open="index === 0">
-              <summary
-                class="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-5 p-5 transition-colors hover:bg-accent-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink motion-reduce:transition-none sm:grid-cols-[minmax(0,1fr)_minmax(15rem,1fr)_auto] sm:gap-6 sm:p-6 [&::-webkit-details-marker]:hidden"
-              >
-                <div class="grid min-w-0 gap-2">
-                  <h2
-                    :id="`order-${order.id || index}`"
-                    class="m-0 text-base font-semibold leading-snug tracking-tight wrap-anywhere"
-                  >
-                    {{ order.order_number || `#${order.id}` }}
-                  </h2>
-                  <span class="flex items-center gap-2 text-xs text-muted">
-                    <svg :class="[iconClass, 'size-3.5']" viewBox="0 0 24 24" aria-hidden="true">
-                      <path :d="icons.calendar" />
-                    </svg>
-                    <time :datetime="order.created_at">{{ formatDate(order.created_at) }}</time>
-                  </span>
-                </div>
+        <div v-else class="grid gap-5">
+          <div v-for="(order, index) in filteredOrders" :key="order.id || order.order_number">
+            <div class="mb-2 flex items-center gap-1.5 px-1 text-xs font-bold text-ink">
+              <svg :class="[iconClass, 'size-3.5 text-muted']" viewBox="0 0 24 24" aria-hidden="true">
+                <path :d="icons.calendar" />
+              </svg>
+              <time :datetime="order.created_at">{{ formatDate(order.created_at) }}</time>
+            </div>
+            <article
+              class="min-w-0 overflow-hidden rounded-2xl bg-paper ring-1 ring-line/60"
+              :aria-labelledby="`order-${order.id || index}`"
+            >
+              <details class="group/order">
+                <summary
+                  class="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 p-4 transition-colors hover:bg-accent-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink motion-reduce:transition-none sm:grid-cols-[minmax(0,1fr)_minmax(15rem,1fr)_auto] sm:gap-6 sm:p-6 [&::-webkit-details-marker]:hidden"
+                >
+                  <div class="grid min-w-0 gap-1.5">
+                    <h2
+                      :id="`order-${order.id || index}`"
+                      class="m-0 text-base font-semibold leading-snug tracking-tight wrap-anywhere"
+                    >
+                      {{ order.order_number || `#${order.id}` }}
+                    </h2>
+                  </div>
                 <div class="col-start-2 row-start-1 flex items-center gap-3 sm:col-start-3">
                   <span
                     class="text-lg font-semibold text-sale tabular-nums"
@@ -424,16 +487,51 @@ onUnmounted(stopPaymentSession)
                     <path :d="icons.chevron" />
                   </svg>
                 </div>
-                <Badge
-                  v-if="hasPaymentStatus(order)"
-                  :variant="statusVariant(order.payment_status)"
-                  class="col-start-1 row-start-2 w-fit sm:row-start-2"
-                  :aria-label="`${t('orders.payment')}: ${statusLabel(order.payment_status)}`"
+                <div
+                  class="col-span-full row-start-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:col-start-1 sm:row-start-2"
                 >
-                  {{ t('orders.payment') }}: {{ statusLabel(order.payment_status) }}
-                </Badge>
+                  <Badge
+                    v-if="hasPaymentStatus(order)"
+                    :variant="statusVariant(paymentStatus(order))"
+                    class="w-fit"
+                    :aria-label="`${t('orders.payment')}: ${statusLabel(paymentStatus(order))}`"
+                  >
+                    {{ t('orders.payment') }}: {{ statusLabel(paymentStatus(order)) }}
+                  </Badge>
+                  <span
+                    v-if="remainingPaymentSeconds(order) !== null"
+                    class="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-xs font-medium text-warning tabular-nums"
+                    role="timer"
+                  >
+                    <svg :class="[iconClass, 'size-3.5']" viewBox="0 0 24 24" aria-hidden="true">
+                      <path :d="icons.clock" />
+                    </svg>
+                    {{
+                      withValues('orders.expiresIn', {
+                        time: formatCountdown(remainingPaymentSeconds(order)),
+                      })
+                    }}
+                  </span>
+                </div>
+                <div
+                  v-if="paymentStatus(order) === 'pending'"
+                  class="col-span-full flex flex-col items-stretch gap-2.5 rounded-xl bg-accent-soft/50 p-3 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-3.5 sm:py-2.5"
+                >
+                  <p class="m-0 text-xs leading-relaxed text-muted">
+                    {{ t('orders.paymentPendingNotice') }}
+                  </p>
+                  <Button
+                    v-if="canPayOrder(order)"
+                    type="button"
+                    size="sm"
+                    class="min-h-10 w-full rounded-full sm:min-h-9 sm:w-auto"
+                    @click.stop.prevent="openPayment(order)"
+                  >
+                    {{ t('orders.resumePayment') }}
+                  </Button>
+                </div>
                 <StepperRoot
-                  v-if="shippingStep(order.shipping_status)"
+                  v-else-if="paymentStatus(order) !== 'expired' && shippingStep(order.shipping_status)"
                   :model-value="shippingStep(order.shipping_status)"
                   :linear="false"
                   as="ol"
@@ -450,7 +548,7 @@ onUnmounted(stopPaymentSession)
                     :title="t(`orders.status.${step.value}`)"
                   >
                     <StepperIndicator
-                      class="relative z-10 flex size-10 items-center justify-center rounded-full bg-accent-soft text-muted ring-4 ring-paper group-data-[state=active]/step:bg-ink group-data-[state=active]/step:text-paper group-data-[state=completed]/step:bg-success-soft group-data-[state=completed]/step:text-success"
+                      class="relative z-10 flex size-9 items-center justify-center rounded-full bg-accent-soft text-muted ring-4 ring-paper group-data-[state=active]/step:bg-ink group-data-[state=active]/step:text-paper group-data-[state=completed]/step:bg-success-soft group-data-[state=completed]/step:text-success sm:size-10"
                       aria-hidden="true"
                     >
                       <svg :class="iconClass" viewBox="0 0 24 24">
@@ -465,17 +563,17 @@ onUnmounted(stopPaymentSession)
                     </StepperIndicator>
                     <StepperTitle
                       as="span"
-                      class="text-center text-xs leading-relaxed text-muted group-data-[state=active]/step:font-semibold group-data-[state=active]/step:text-ink"
+                      class="text-center text-[11px] leading-relaxed text-muted group-data-[state=active]/step:font-semibold group-data-[state=active]/step:text-ink sm:text-xs"
                       >{{ t(`orders.status.${step.value}`) }}</StepperTitle
                     >
                     <StepperSeparator
                       v-if="stepIndex < shippingSteps.length - 1"
-                      class="absolute top-5 right-[calc(-50%+1.5rem)] left-[calc(50%+1.5rem)] h-px bg-line data-[state=completed]:bg-success-line"
+                      class="absolute top-[1.125rem] right-[calc(-50%+1.35rem)] left-[calc(50%+1.35rem)] h-px bg-line data-[state=completed]:bg-success-line sm:top-5 sm:right-[calc(-50%+1.5rem)] sm:left-[calc(50%+1.5rem)]"
                     />
                   </StepperItem>
                 </StepperRoot>
                 <Badge
-                  v-else
+                  v-else-if="paymentStatus(order) !== 'expired'"
                   :variant="statusVariant(order.shipping_status)"
                   class="col-span-full w-fit gap-2 sm:col-span-1 sm:col-start-2 sm:row-start-1"
                   :aria-label="`${t('orders.delivery')}: ${statusLabel(order.shipping_status)}`"
@@ -485,74 +583,71 @@ onUnmounted(stopPaymentSession)
                   >{{ statusLabel(order.shipping_status) }}
                 </Badge>
               </summary>
-              <div class="border-t border-line px-5 pt-4 pb-5 sm:px-6 sm:pb-6">
-                <div class="mb-4 flex items-center gap-2 text-xs text-muted">
-                  <svg :class="[iconClass, 'size-4']" viewBox="0 0 24 24" aria-hidden="true">
-                    <path :d="icons.bag" />
-                  </svg>
-                  {{ itemCount((order.items || []).length) }}
-                </div>
-                <ul class="m-0 grid list-none gap-4 p-0" :aria-label="t('orders.items')">
-                  <li
-                    v-for="(item, itemIndex) in order.items || []"
-                    :key="itemIndex"
-                    class="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3"
-                  >
-                    <span
-                      class="flex size-11 items-center justify-center rounded-lg bg-accent-soft text-muted"
-                      aria-hidden="true"
-                      ><svg :class="iconClass" viewBox="0 0 24 24"><path :d="icons.box" /></svg
-                    ></span>
-                    <div class="grid min-w-0 gap-0.5">
-                      <strong class="text-sm font-semibold leading-relaxed wrap-anywhere">{{
-                        item.name
-                      }}</strong>
-                      <span v-if="variantLabel(item)" class="text-xs text-muted wrap-anywhere">{{
-                        variantLabel(item)
-                      }}</span>
-                      <span class="text-xs text-muted"
-                        >{{ item.quantity }} × {{ formatPrice(item.price) }}</span
-                      >
-                    </div>
-                    <span class="text-sm font-semibold text-sale tabular-nums">{{
-                      formatPrice(lineTotal(item))
-                    }}</span>
-                    <div
-                      v-if="
-                        item.product_id &&
-                        statusValue(order.payment_status) === 'paid' &&
-                        statusValue(order.shipping_status) === 'shipped'
-                      "
-                      class="col-span-2 col-start-2"
-                    >
-                      <p
-                        v-if="item.already_reviewed || reviewedProducts.has(item.product_id)"
-                        role="status"
-                        class="text-sm text-muted"
-                      >
-                        {{ t('reviews.reviewed') }}
-                      </p>
-                      <Button
-                        v-else
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        @click="reviewItem = item"
-                        >{{ t('reviews.write') }}</Button
-                      >
-                    </div>
-                  </li>
-                </ul>
-                <Separator class="my-5" />
-                <dl
-                  class="m-0 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 text-xs text-muted"
-                >
-                  <div class="flex items-center gap-2">
-                    <dt>{{ t('orders.subtotal') }}</dt>
-                    <dd class="m-0 font-semibold text-ink tabular-nums">
-                      {{ formatPrice(order.subtotal_amount) }}
-                    </dd>
+              <div class="border-t border-line px-4 pt-4 pb-4 sm:px-6 sm:pb-6">
+                <template v-if="(order.items || []).length">
+                  <div class="mb-4 flex items-center gap-2 text-xs text-muted">
+                    <svg :class="[iconClass, 'size-4']" viewBox="0 0 24 24" aria-hidden="true">
+                      <path :d="icons.bag" />
+                    </svg>
+                    {{ itemCount((order.items || []).length) }}
                   </div>
+                  <ul class="m-0 grid list-none gap-4 p-0" :aria-label="t('orders.items')">
+                    <li
+                      v-for="(item, itemIndex) in order.items || []"
+                      :key="itemIndex"
+                      class="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3"
+                    >
+                      <span
+                        class="flex size-11 items-center justify-center rounded-lg bg-accent-soft text-muted"
+                        aria-hidden="true"
+                        ><svg :class="iconClass" viewBox="0 0 24 24"><path :d="icons.box" /></svg
+                      ></span>
+                      <div class="grid min-w-0 gap-0.5">
+                        <strong class="text-sm font-semibold leading-relaxed wrap-anywhere">{{
+                          item.name
+                        }}</strong>
+                        <span v-if="variantLabel(item)" class="text-xs text-muted wrap-anywhere">{{
+                          variantLabel(item)
+                        }}</span>
+                        <span class="text-xs text-muted"
+                          >{{ item.quantity }} × {{ formatPrice(item.price) }}</span
+                        >
+                      </div>
+                      <span class="text-sm font-semibold text-sale tabular-nums">{{
+                        formatPrice(lineTotal(item))
+                      }}</span>
+                      <div
+                        v-if="
+                          isLoggedIn &&
+                          item.product_id &&
+                          paymentStatus(order) === 'paid' &&
+                          statusValue(order.shipping_status) === 'shipped'
+                        "
+                        class="col-span-2 col-start-2"
+                      >
+                        <p
+                          v-if="item.already_reviewed || reviewedProducts.has(item.product_id)"
+                          role="status"
+                          class="text-sm text-muted"
+                        >
+                          {{ t('reviews.reviewed') }}
+                        </p>
+                        <Button
+                          v-else
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          @click="reviewItem = item"
+                          >{{ t('reviews.write') }}</Button
+                        >
+                      </div>
+                    </li>
+                  </ul>
+                  <Separator class="my-5" />
+                </template>
+                <dl
+                  class="m-0 flex flex-wrap items-center justify-end gap-x-5 gap-y-3 text-xs text-muted"
+                >
                   <div class="flex flex-wrap items-center gap-2" :title="t('orders.delivery')">
                     <dt>
                       <span class="sr-only">{{ t('orders.delivery') }}</span
@@ -569,16 +664,17 @@ onUnmounted(stopPaymentSession)
                   </div>
                 </dl>
                 <Button
-                  v-if="canResumeOrderPayment(order)"
+                  v-if="canPayOrder(order)"
                   type="button"
                   class="mt-5 min-h-11 w-full rounded-full sm:w-auto"
-                  @click="resumePayment(order)"
+                  @click="openPayment(order)"
                 >
                   {{ t('orders.resumePayment') }}
                 </Button>
               </div>
             </details>
-          </article>
+            </article>
+          </div>
         </div>
       </TabsContent>
     </Tabs>
@@ -602,53 +698,6 @@ onUnmounted(stopPaymentSession)
         <DialogClose as-child
           ><Button type="button" variant="outline">{{ t('checkout.close') }}</Button></DialogClose
         >
-      </DialogContent>
-    </Dialog>
-    <Dialog :open="paymentDialogOpen" @update:open="handlePaymentDialogOpen">
-      <DialogContent class="max-w-md text-center">
-        <div class="grid gap-4">
-          <DialogTitle>{{ t('orders.resumePayment') }}</DialogTitle>
-          <DialogDescription>{{ t('checkout.scanWithApp') }}</DialogDescription>
-          <div v-if="isGeneratingPayment" class="grid justify-items-center gap-3" role="status">
-            <Skeleton class="size-56" />
-            <span class="text-sm text-muted">{{ t('checkout.preparingQr') }}</span>
-          </div>
-          <template v-else-if="paymentCompleted">
-            <span
-              class="mx-auto flex size-14 items-center justify-center rounded-full bg-success-soft text-success"
-            >
-              <svg :class="iconClass" viewBox="0 0 24 24" aria-hidden="true">
-                <path :d="icons.check" />
-              </svg>
-            </span>
-            <p class="m-0" role="status">{{ t('checkout.paymentConfirmedThanks') }}</p>
-          </template>
-          <template v-else-if="paymentDetails">
-            <img
-              :src="paymentDetails.qr_image"
-              :alt="t('checkout.scanWithApp')"
-              class="mx-auto aspect-square w-56 max-w-full"
-              width="224"
-              height="224"
-            />
-            <p class="m-0 text-sm text-muted" role="status">
-              {{ t('checkout.waitingPayment') }}
-            </p>
-          </template>
-          <CheckoutFeedback
-            v-if="paymentError || paymentWarning"
-            :title="paymentWarning ? t('checkout.qrExpired') : t('checkout.paymentUnavailable')"
-            :description="paymentWarning || paymentError"
-            :action="paymentWarning ? t('checkout.requestNewQr') : t('checkout.checkPaymentAgain')"
-            :busy="isGeneratingPayment || isVerifyingPayment"
-            @retry="paymentWarning ? resumePayment() : checkResumedPayment()"
-          />
-          <DialogClose as-child>
-            <Button type="button" variant="outline" class="w-full rounded-full">
-              {{ t('checkout.close') }}
-            </Button>
-          </DialogClose>
-        </div>
       </DialogContent>
     </Dialog>
   </main>

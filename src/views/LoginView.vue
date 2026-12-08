@@ -4,6 +4,7 @@ import { finishSignIn } from '../services/authNavigation'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { login, register, resendOtp, verifyOtp } from '../services/authService'
+import { assetUrl } from '../services/api'
 import { getSettings } from '../services/settingsService'
 import { t } from '../services/i18n'
 import { authErrorMessage } from '../utils/authErrors'
@@ -197,11 +198,16 @@ const changeEmail = () => {
   otpDigits.value = Array(OTP_LENGTH).fill('')
 }
 
+const siteLogo = ref('')
+const logoFailed = ref(false)
 onMounted(async () => {
   try {
-    siteName.value = (await getSettings()).site_name || ''
+    const settings = await getSettings()
+    siteName.value = settings.site_name || ''
+    siteLogo.value = settings.site_logo || ''
   } catch {
     siteName.value = ''
+    siteLogo.value = ''
   }
 })
 
@@ -212,11 +218,24 @@ onUnmounted(clearResendTimer)
   <main id="main-content" tabindex="-1" class="store-auth-page">
     <Card as="section" class="store-auth-card" aria-labelledby="auth-title">
       <CardHeader>
-        <div class="mb-3 flex items-center justify-between">
-          <Button as-child variant="ghost" size="icon"
-            ><RouterLink to="/" :aria-label="t('nav.home')" :title="t('nav.home')"
-              ><StoreIcon name="home" /></RouterLink
-          ></Button>
+        <div class="mb-4 flex justify-center">
+          <RouterLink
+            to="/"
+            class="inline-flex items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+            :aria-label="t('nav.home')"
+            :title="t('nav.home')"
+          >
+            <img
+              v-if="siteLogo && !logoFailed"
+              :src="assetUrl(siteLogo)"
+              :alt="siteName || 'MongKol'"
+              class="size-16 rounded-full object-contain"
+              @error="logoFailed = true"
+            />
+            <span v-else class="text-lg font-extrabold tracking-tight text-ink">{{
+              siteName || 'MongKol'
+            }}</span>
+          </RouterLink>
         </div>
         <CardTitle as="h1" id="auth-title">
           {{

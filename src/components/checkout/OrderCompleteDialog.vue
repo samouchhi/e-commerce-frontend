@@ -63,11 +63,7 @@ const emit = defineEmits(['close', 'closeAutoFocus'])
         </div>
       </dl>
       <div class="grid gap-3">
-        <Button
-          v-if="isLoggedIn"
-          as-child
-          size="lg"
-          class="min-h-14 justify-between rounded-full px-6"
+        <Button as-child size="lg" class="min-h-14 justify-between rounded-full px-6"
           ><RouterLink to="/orders" @click="emit('close')"
             >{{ t('checkout.viewOrder')
             }}<svg
@@ -78,11 +74,7 @@ const emit = defineEmits(['close', 'closeAutoFocus'])
             >
               <path d="M5 12h14m-6-6 6 6-6 6" /></svg></RouterLink
         ></Button>
-        <Button
-          as-child
-          :variant="isLoggedIn ? 'ghost' : 'default'"
-          size="lg"
-          class="min-h-14 rounded-full"
+        <Button as-child variant="ghost" size="lg" class="min-h-14 rounded-full"
           ><RouterLink to="/" @click="emit('close')">{{
             t('checkout.continueShopping')
           }}</RouterLink></Button

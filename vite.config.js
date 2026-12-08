@@ -11,11 +11,15 @@ export default defineConfig(({ mode }) => {
   const proxyTarget = env.VITE_API_PROXY_TARGET || env.VITE_API_URL || 'https://e-commerce.test'
 
   return {
-    plugins: [vue(), vueDevTools(), tailwindcss()],
+    plugins: [vue(), mode === 'development' && vueDevTools(), tailwindcss()].filter(Boolean),
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
       },
+    },
+    build: {
+      cssCodeSplit: true,
+      target: 'es2022',
     },
     server: {
       proxy: {

@@ -114,9 +114,9 @@ onUnmounted(() => {
         <div class="mb-3 flex items-center justify-between">
           <Button as-child variant="ghost" size="icon"
             ><RouterLink
-              to="/orders"
-              :aria-label="t('profile.myOrders')"
-              :title="t('profile.myOrders')"
+              to="/profile"
+              :aria-label="t('nav.profile')"
+              :title="t('nav.profile')"
               ><StoreIcon name="back" /></RouterLink
           ></Button>
         </div>

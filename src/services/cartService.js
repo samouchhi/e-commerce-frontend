@@ -1,21 +1,33 @@
 import api from './api'
 
 const CART_KEY = 'cart'
+let cachedRaw = null
+let cachedCart = null
 
-const readCart = () => {
+const parseCart = () => {
+  const raw = localStorage.getItem(CART_KEY) || '[]'
+  if (raw === cachedRaw && cachedCart) return cachedCart
   try {
-    return JSON.parse(localStorage.getItem(CART_KEY) || '[]')
+    cachedCart = JSON.parse(raw)
+    cachedRaw = raw
   } catch {
-    return []
+    cachedCart = []
+    cachedRaw = null
   }
+  return cachedCart
 }
 
+const readCart = () => parseCart().map((item) => ({ ...item }))
+
 const saveCart = (cart) => {
-  localStorage.setItem(CART_KEY, JSON.stringify(cart))
+  const raw = JSON.stringify(cart)
+  localStorage.setItem(CART_KEY, raw)
+  cachedRaw = raw
+  cachedCart = cart
   window.dispatchEvent(new Event('cart-updated'))
 }
 
-export const getCart = () => readCart()
+export const getCart = () => parseCart()
 
 export const resolveCart = async () => {
   const cart = readCart()

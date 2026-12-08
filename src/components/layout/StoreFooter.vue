@@ -16,14 +16,16 @@ const links = [
   { to: '/about', key: 'store.about' },
 ]
 const accountLinks = [
-  { to: '/change-password', key: 'nav.profile' },
+  { to: '/profile', key: 'nav.profile' },
   { to: '/orders', key: 'footer.myOrder' },
-  { to: '/checkout', key: 'footer.myAddress' },
+  { to: '/addresses', key: 'footer.myAddress' },
 ]
 </script>
 
 <template>
-  <footer class="store-footer mt-auto border-t border-line bg-paper">
+  <footer
+    class="store-footer mt-auto border-t border-line bg-paper max-md:pb-[calc(5.5rem+env(safe-area-inset-bottom))]"
+  >
     <div
       class="store-container grid grid-cols-2 gap-6 py-8 md:grid-cols-4 lg:grid-cols-[1.2fr_0.8fr_0.8fr_1.2fr] lg:gap-8 lg:py-9"
     >

@@ -1,9 +1,6 @@
 import { nextTick } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import HomeView from '../views/HomeView.vue'
-import ProductDetailView from '../views/ProductDetailView.vue'
-import CheckoutView from '../views/CheckoutView.vue'
-import LoginView from '../views/LoginView.vue'
 import { isAuthenticated } from '../services/authService'
 import { guestMiddleware } from '../services/authNavigation'
 
@@ -25,7 +22,7 @@ const router = createRouter({
     {
       path: '/products/:slug',
       name: 'product-detail',
-      component: ProductDetailView,
+      component: () => import('../views/ProductDetailView.vue'),
       meta: { titleKey: 'products.title' },
     },
     {
@@ -43,14 +40,20 @@ const router = createRouter({
     {
       path: '/login',
       name: 'login',
-      component: LoginView,
+      component: () => import('../views/LoginView.vue'),
       meta: { guestOnly: true, titleKey: 'login.title' },
     },
     {
       path: '/checkout',
       name: 'checkout',
-      component: CheckoutView,
+      component: () => import('../views/CheckoutView.vue'),
       meta: { titleKey: 'checkout.title' },
+    },
+    {
+      path: '/checkout/payment/:orderId',
+      name: 'checkout-payment',
+      component: () => import('../views/PaymentView.vue'),
+      meta: { titleKey: 'checkout.paymentMethod' },
     },
     {
       path: '/forgot-password',
@@ -65,6 +68,18 @@ const router = createRouter({
       meta: { titleKey: 'passwordReset.resetTitle' },
     },
     {
+      path: '/profile',
+      name: 'profile',
+      component: () => import('../views/ProfileView.vue'),
+      meta: { requiresAuth: true, titleKey: 'nav.profile' },
+    },
+    {
+      path: '/addresses',
+      name: 'addresses',
+      component: () => import('../views/AddressView.vue'),
+      meta: { requiresAuth: true, titleKey: 'checkout.address' },
+    },
+    {
       path: '/change-password',
       name: 'change-password',
       component: () => import('../views/ChangePasswordView.vue'),
@@ -74,7 +89,7 @@ const router = createRouter({
       path: '/orders',
       name: 'orders',
       component: () => import('../views/OrderView.vue'),
-      meta: { requiresAuth: true, titleKey: 'orders.title' },
+      meta: { titleKey: 'orders.title' },
     },
     {
       path: '/about',

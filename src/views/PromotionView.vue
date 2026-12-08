@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import ProductCatalogue from '../components/product/ProductCatalogue.vue'
+import ProductList from '../components/product/ProductList.vue'
 import ProductGridSkeleton from '../components/product/ProductGridSkeleton.vue'
 import { Button } from '../components/ui/button'
 import { Alert, AlertTitle, Empty, EmptyTitle } from '../components/ui/feedback'
@@ -16,7 +17,7 @@ const error = ref('')
 const route = useRoute()
 const router = useRouter()
 const promotions = computed(() => products.value.filter(isOnPromotion))
-const offers = computed(() => groupPromotions(promotions.value).filter((group) => group.discount))
+const groupedOffers = (list) => groupPromotions(list).filter((group) => group.discount)
 const categories = computed(() => [
   ...new Map(
     promotions.value
@@ -50,29 +51,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <main id="main-content" tabindex="-1" class="store-container pb-16">
-    <nav
-      class="flex items-center gap-3 py-3 text-xs text-muted"
-      :aria-label="t('productDetail.breadcrumbs')"
-    >
-      <RouterLink
-        to="/"
-        class="inline-flex min-h-11 items-center text-accent focus-visible:outline-2 focus-visible:outline-accent"
-        >{{ t('nav.home') }}</RouterLink
-      ><span aria-hidden="true">›</span><span aria-current="page">{{ t('nav.promotions') }}</span>
-    </nav>
-    <header class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 pb-5 pt-2">
-      <div class="store-page-heading">
-        <h1 class="!m-0">{{ t('promotions.title') }}</h1>
-      </div>
-      <RouterLink
-        to="/products"
-        class="inline-flex min-h-11 items-center gap-3 text-sm hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
-      >
-        <StoreIcon name="grid" class="size-4" />{{ t('products.title') }}
-        <StoreIcon name="arrow" class="size-4" />
-      </RouterLink>
-    </header>
+  <main id="main-content" tabindex="-1" class="store-container pb-16 pt-6" :aria-busy="loading">
+    <h1 class="!mx-auto !mt-0 !mb-4 text-center">{{ t('promotions.title') }}</h1>
     <ProductGridSkeleton v-if="loading" class="mt-6" />
     <Alert v-else-if="error" class="mt-6 border-danger-line bg-danger-soft"
       ><AlertTitle>{{ error }}</AlertTitle
@@ -89,38 +69,55 @@ onMounted(() => {
         >
       </Button>
     </Empty>
-    <template v-else>
-      <section v-if="offers.length" :aria-label="t('promotions.currentOffers')">
-        <ul class="flex gap-3 overflow-x-auto pb-3">
-          <li
-            v-for="group in offers"
+    <ProductCatalogue v-else :products="promotions" :categories="categories" promotions>
+      <template #results="{ products: filteredPromotions }">
+        <div class="grid gap-10">
+          <section
+            v-for="(group, index) in groupedOffers(filteredPromotions)"
             :key="group.key"
-            class="relative flex w-64 shrink-0 items-center gap-4 rounded-2xl bg-paper px-5 py-4 sm:w-80"
+            :class="{ 'pt-2': index > 0 }"
+            :aria-label="group.discount.name"
           >
-            <div class="shrink-0 border-r border-line pr-4 text-center text-accent">
-              <p class="text-2xl font-semibold tracking-tight tabular-nums">
-                {{ offerAmount(group.discount) }}
-              </p>
-              <p class="text-xs">{{ t('promotions.off') }}</p>
-            </div>
-            <div class="min-w-0">
-              <h2 class="text-sm font-semibold break-words">{{ group.discount.name }}</h2>
+            <header class="mb-6 flex flex-col items-center text-center">
+              <div class="flex w-full items-center gap-4 sm:gap-6">
+                <hr class="m-0 flex-1 border-0 border-t border-line" aria-hidden="true" />
+                <h2
+                  class="m-0 shrink-0 text-xl font-bold leading-tight tracking-tight text-ink sm:text-2xl"
+                >
+                  {{ group.discount.name }}
+                </h2>
+                <hr class="m-0 flex-1 border-0 border-t border-line" aria-hidden="true" />
+              </div>
               <p
-                v-if="group.discount.end_date"
-                class="mt-2 flex items-center gap-1.5 text-xs text-muted"
+                v-if="group.discount.description"
+                class="m-0 mt-1.5 max-w-xl text-sm leading-relaxed text-muted sm:text-base"
               >
-                <StoreIcon name="clock" class="size-3.5 shrink-0" /><span class="sr-only">{{
-                  t('promotions.endsOn')
-                }}</span>
-                <time :datetime="group.discount.end_date">{{
-                  formatExpiry(group.discount.end_date)
-                }}</time>
+                {{ group.discount.description }}
               </p>
-            </div>
-          </li>
-        </ul>
-      </section>
-      <ProductCatalogue :products="promotions" :categories="categories" promotions />
-    </template>
+              <div
+                class="mt-3 inline-flex max-w-full flex-wrap items-center justify-center gap-2.5 rounded-full border border-white/75 bg-white/75 py-1.5 pl-1.5 pr-4 shadow-[0_10px_28px_-8px_rgba(17,17,17,0.14),0_2px_8px_rgba(17,17,17,0.06),inset_0_1px_1.5px_rgba(255,255,255,0.92),inset_0_-1px_1px_rgba(17,17,17,0.04)] backdrop-blur-2xl backdrop-saturate-180"
+              >
+                <span
+                  class="inline-flex shrink-0 items-center justify-center rounded-full bg-sale px-3.5 py-1.5 text-xs font-bold tracking-wide text-white tabular-nums shadow-xs sm:text-sm"
+                >
+                  {{ offerAmount(group.discount) }} {{ t('promotions.off') }}
+                </span>
+                <p
+                  v-if="group.discount.end_date"
+                  class="m-0 flex items-center gap-1.5 text-xs font-medium text-muted sm:text-sm"
+                >
+                  <StoreIcon name="clock" class="size-3.5 shrink-0" />
+                  <span>{{ t('promotions.expireOn') }}</span>
+                  <time :datetime="group.discount.end_date" class="font-semibold text-ink">{{
+                    formatExpiry(group.discount.end_date)
+                  }}</time>
+                </p>
+              </div>
+            </header>
+            <ProductList :products="group.products" />
+          </section>
+        </div>
+      </template>
+    </ProductCatalogue>
   </main>
 </template>

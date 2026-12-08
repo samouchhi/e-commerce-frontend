@@ -133,6 +133,7 @@ watch(
             :image="banner.image"
             :alt="banner.title || t('home.featuredPromotions')"
             :full-width="fullWidth"
+            :priority="index === 0"
             @image-error="failedImages.add(banner.image)"
           />
         </RouterLink>

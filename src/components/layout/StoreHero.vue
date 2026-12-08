@@ -6,6 +6,7 @@ const props = defineProps({
   image: String,
   alt: { type: String, default: '' },
   fullWidth: Boolean,
+  priority: Boolean,
 })
 const emit = defineEmits(['image-error'])
 const failed = ref(false)
@@ -32,6 +33,9 @@ watch(
       :alt="alt"
       width="1920"
       height="1080"
+      :loading="priority ? 'eager' : 'lazy'"
+      :fetchpriority="priority ? 'high' : 'low'"
+      :decoding="priority ? 'sync' : 'async'"
       class="block h-auto w-full"
       :class="fullWidth ? 'object-cover' : 'object-contain'"
       @error="handleImageError"

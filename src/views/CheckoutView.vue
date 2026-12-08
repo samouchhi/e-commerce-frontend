@@ -2,7 +2,7 @@
 import StoreIcon from '../components/icons/StoreIcon.vue'
 import CountryFlag from '../components/icons/CountryFlag.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent } from 'reka-ui'
 import { validateSession, getToken } from '../services/authService'
 import api from '../services/api'
@@ -16,7 +16,14 @@ import {
   updateCartItem,
   updateCartQuantity,
 } from '../services/cartService'
-import { createOrder, generateOrderPayment, verifyOrderPayment } from '../services/orderService'
+import {
+  canResumeOrderPayment,
+  createOrder,
+  generateOrderPayment,
+  getOrders,
+  saveGuestOrder,
+  verifyOrderPayment,
+} from '../services/orderService'
 import { getProducts } from '../services/productService'
 import { t } from '../services/i18n'
 import { validationErrors, validationMessage as apiError } from '../utils/apiErrors'
@@ -71,6 +78,7 @@ import {
   InputGroupInput,
 } from '../components/ui/input.js'
 
+const router = useRouter()
 const isLoggedIn = ref(Boolean(getToken()))
 const sessionState = ref(isLoggedIn.value ? 'checking' : 'ready')
 const isPreparingOrder = ref(false)
@@ -226,10 +234,45 @@ const schedulePaymentCheck = (delay = 3000) => {
     paymentPollTimer = setTimeout(checkPayment, delay)
   }
 }
+const PENDING_ORDER_KEY = 'mongkol_pending_order'
+const PENDING_ORDER_TTL_MS = 15 * 60 * 1000
+const readPendingOrder = () => {
+  try {
+    const raw = localStorage.getItem(PENDING_ORDER_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed?.id || Date.now() - Number(parsed.savedAt || 0) > PENDING_ORDER_TTL_MS) {
+      localStorage.removeItem(PENDING_ORDER_KEY)
+      return null
+    }
+    return parsed
+  } catch {
+    return null
+  }
+}
+const savePendingOrder = (pending) => {
+  try {
+    if (!pending?.id) {
+      localStorage.removeItem(PENDING_ORDER_KEY)
+      return
+    }
+    localStorage.setItem(
+      PENDING_ORDER_KEY,
+      JSON.stringify({
+        id: pending.id,
+        order_number: pending.order_number || `#${pending.id}`,
+        total_amount: pending.total_amount ?? Number(total.value.toFixed(2)),
+        savedAt: Date.now(),
+      }),
+    )
+  } catch {
+    // Ignore storage errors in private browsing.
+  }
+}
 const errorMessage = ref('')
 const paymentQrImage = ref('')
 const paymentWarning = ref('')
-const order = ref(null)
+const order = ref(readPendingOrder())
 const form = ref({ name: '', phone: '', address: '', city: '', note: '' })
 const addresses = ref([])
 const addressesLoaded = ref(false)
@@ -640,6 +683,18 @@ const prepareOrder = async () => {
   if (isSubmitting.value || isLoadingAddresses.value || isDeletingAddress.value) return
   errorMessage.value = ''
   if (orderIdFrom(order.value)) {
+    const existingOrderId = orderIdFrom(order.value)
+    if (typeof router?.push === 'function') {
+      await router.push({
+        name: 'checkout-payment',
+        params: { orderId: existingOrderId },
+        state: {
+          orderNumber: order.value?.order_number || `#${existingOrderId}`,
+          amount: Number(total.value.toFixed(2)),
+        },
+      })
+      return
+    }
     isSubmitting.value = true
     try {
       await startOrderPayment()
@@ -698,15 +753,81 @@ const prepareOrder = async () => {
     const orderId = orderIdFrom(createdOrder)
     if (!orderId) throw new Error(t('checkout.missingOrderId'))
     order.value = createdOrder?.data || createdOrder
+    if (!isLoggedIn.value) {
+      saveGuestOrder({
+        id: orderId,
+        order_number: order.value?.order_number || `#${orderId}`,
+        created_at: order.value?.created_at || new Date().toISOString(),
+        payment_status: order.value?.payment_status || 'pending',
+        shipping_status: order.value?.shipping_status || 'pending',
+        total_amount: order.value?.total_amount ?? Number(total.value.toFixed(2)),
+        subtotal_amount: order.value?.subtotal_amount ?? Number(subtotal.value.toFixed(2)),
+        shipping_cost: order.value?.shipping_cost ?? Number(deliveryFee.value.toFixed(2)),
+        logistic: order.value?.logistic || selectedLogistic.value?.name || '',
+        items:
+          Array.isArray(order.value?.items) && order.value.items.length
+            ? order.value.items
+            : cart.value.map((item) => ({
+                product_id: item.productId,
+                name: item.name || productFor(item)?.name || '',
+                variant_name: selectedVariantLabel(item),
+                price: Number(item.price || 0),
+                quantity: Number(item.quantity || 0),
+              })),
+      })
+    }
+    savePendingOrder({
+      id: orderId,
+      order_number: order.value?.order_number || `#${orderId}`,
+      total_amount: order.value?.total_amount ?? Number(total.value.toFixed(2)),
+    })
+    if (typeof router?.push === 'function') {
+      await router.push({
+        name: 'checkout-payment',
+        params: { orderId },
+        state: {
+          orderNumber: order.value?.order_number || `#${orderId}`,
+          amount: Number(total.value.toFixed(2)),
+        },
+      })
+      return
+    }
     await startOrderPayment()
   } catch (error) {
     if (checkoutUnmounted) return
+    if (
+      isLoggedIn.value &&
+      typeof router?.push === 'function' &&
+      ([409, 422, 429].includes(error?.status) || /pending checkout/i.test(error?.message || ''))
+    ) {
+      try {
+        const existingOrders = await getOrders()
+        const pending = existingOrders.find(canResumeOrderPayment)
+        if (pending && !checkoutUnmounted) {
+          order.value = pending
+          savePendingOrder(pending)
+          await router.push({
+            name: 'checkout-payment',
+            params: { orderId: pending.id },
+            state: {
+              orderNumber: pending.order_number || `#${pending.id}`,
+              amount: Number(pending.total_amount ?? total.value),
+            },
+          })
+          return
+        }
+      } catch {
+        // Fall through to normal error handling.
+      }
+    }
     const errors = validationErrors(error)
     for (const field of addressFields) if (errors[field]) fieldErrors.value[field] = errors[field]
     if (Object.keys(fieldErrors.value).length) {
       errorMessage.value = apiError(error, t('checkout.checkAddress'))
       isSubmitting.value = false
       await focusAddressError()
+    } else if (error?.status === 409 && error?.message) {
+      errorMessage.value = error.message
     } else errorMessage.value = apiError(error, t('checkout.orderCreateError'))
   } finally {
     isSubmitting.value = false

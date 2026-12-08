@@ -95,3 +95,178 @@ test('payment can resume only when the backend returned a pending payment status
   assert.equal(service.canResumeOrderPayment({ id: 76 }), false)
   assert.equal(service.canResumeOrderPayment({ payment_status: 'pending' }), false)
 })
+
+test('guest checkout stores the returned guest token and sends it for payment and verification', async () => {
+  const storage = new Map()
+  const requests = []
+  const responses = [
+    Response.json({ data: { id: 91, order_number: 'ORD-GUEST1', guest_token: 'guest-secret-token' } }),
+    Response.json({
+      expires_at: '2026-09-10T16:00:00+07:00',
+      order_id: 91,
+      amount: '15.00',
+      qr_image: 'data:image/png;base64,aGVsbG8=',
+      status: 'pending',
+    }),
+    Response.json({ success: true, status: 'paid' }),
+  ]
+  const context = createContext({
+    fetch: async (url, options) => {
+      requests.push({ url, options })
+      return responses.shift()
+    },
+    localStorage: {
+      getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key),
+    },
+  })
+  const api = new SourceTextModule(
+    await readFile(new URL('../src/services/api.js', import.meta.url), 'utf8'),
+    {
+      context,
+      initializeImportMeta: (meta) => {
+        meta.env = { VITE_API_URL: 'https://api.example.test' }
+      },
+    },
+  )
+  const orders = new SourceTextModule(
+    await readFile(new URL('../src/services/orderService.js', import.meta.url), 'utf8'),
+    { context },
+  )
+  await api.link(() => {})
+  await orders.link(() => api)
+  await orders.evaluate()
+
+  const service = orders.namespace
+  await service.createOrder({ name: 'Guest', items: [] })
+  assert.equal(service.getGuestOrderToken(91), 'guest-secret-token')
+
+  await service.generateOrderPayment(91)
+  assert.equal(requests[1].options.headers['X-Guest-Token'], 'guest-secret-token')
+  assert.equal(requests[1].options.headers.Authorization, undefined)
+
+  await service.verifyOrderPayment(91)
+  assert.equal(requests[2].options.headers['X-Guest-Token'], 'guest-secret-token')
+  assert.equal(service.getGuestOrderToken(91), '')
+
+  const stored = service.getGuestOrders()
+  assert.equal(stored.length, 1)
+  assert.equal(stored[0].id, 91)
+  assert.equal(stored[0].payment_status, 'paid')
+  assert.equal(stored[0].guest_token, undefined)
+})
+
+test('pending guest orders remain resumable until expiry and transition to expired after deadline', async () => {
+  const storage = new Map()
+  const expiresAt = '2026-09-10T16:15:00Z'
+  const beforeExpiry = Date.parse('2026-09-10T16:05:00Z')
+  const afterExpiry = Date.parse('2026-09-10T16:16:00Z')
+  const responses = [
+    Response.json({
+      data: {
+        id: 105,
+        order_number: 'ORD-PENDING1',
+        total_amount: 24.5,
+        guest_token: 'guest-pending-token',
+      },
+    }),
+    Response.json({
+      expires_at: expiresAt,
+      order_id: 105,
+      amount: '24.50',
+      qr_image: 'data:image/png;base64,aGVsbG8=',
+      status: 'pending',
+    }),
+  ]
+  const context = createContext({
+    fetch: async () => responses.shift(),
+    localStorage: {
+      getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key),
+    },
+  })
+  const api = new SourceTextModule(
+    await readFile(new URL('../src/services/api.js', import.meta.url), 'utf8'),
+    {
+      context,
+      initializeImportMeta: (meta) => {
+        meta.env = { VITE_API_URL: 'https://api.example.test' }
+      },
+    },
+  )
+  const orders = new SourceTextModule(
+    await readFile(new URL('../src/services/orderService.js', import.meta.url), 'utf8'),
+    { context },
+  )
+  await api.link(() => {})
+  await orders.link(() => api)
+  await orders.evaluate()
+
+  const service = orders.namespace
+  await service.createOrder({ name: 'Guest', total_amount: 24.5, items: [] })
+  await service.generateOrderPayment(105)
+
+  const beforeOrders = service.getGuestOrders(beforeExpiry)
+  assert.equal(beforeOrders.length, 1)
+  assert.equal(beforeOrders[0].payment_status, 'pending')
+  assert.equal(beforeOrders[0].payment_expires_at, expiresAt)
+  assert.equal(service.effectivePaymentStatus(beforeOrders[0], beforeExpiry), 'pending')
+  assert.equal(service.canResumeOrderPayment(beforeOrders[0], beforeExpiry), true)
+
+  assert.equal(service.effectivePaymentStatus(beforeOrders[0], afterExpiry), 'expired')
+  assert.equal(service.canResumeOrderPayment(beforeOrders[0], afterExpiry), false)
+
+  const afterOrders = service.getGuestOrders(afterExpiry)
+  assert.equal(afterOrders[0].payment_status, 'expired')
+})
+
+test('expired payment responses and legacy pending orders are surfaced in guest orders', async () => {
+  const storage = new Map()
+  const savedAt = Date.parse('2026-09-10T10:00:00Z')
+  storage.set(
+    'mongkol_pending_order',
+    JSON.stringify({
+      id: 88,
+      order_number: 'ORD-LEGACY',
+      total_amount: 12,
+      savedAt,
+    }),
+  )
+  const context = createContext({
+    fetch: async () => Response.json({ message: 'QR expired.' }, { status: 409 }),
+    localStorage: {
+      getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key),
+    },
+  })
+  const api = new SourceTextModule(
+    await readFile(new URL('../src/services/api.js', import.meta.url), 'utf8'),
+    {
+      context,
+      initializeImportMeta: (meta) => {
+        meta.env = { VITE_API_URL: 'https://api.example.test' }
+      },
+    },
+  )
+  const orders = new SourceTextModule(
+    await readFile(new URL('../src/services/orderService.js', import.meta.url), 'utf8'),
+    { context },
+  )
+  await api.link(() => {})
+  await orders.link(() => api)
+  await orders.evaluate()
+
+  const service = orders.namespace
+  const listBefore = service.getGuestOrders(savedAt + 5 * 60 * 1000)
+  assert.equal(listBefore.length, 1)
+  assert.equal(listBefore[0].id, 88)
+  assert.equal(listBefore[0].payment_status, 'pending')
+
+  await assert.rejects(service.generateOrderPayment(88), (error) => error.status === 409)
+  const listAfter = service.getGuestOrders(savedAt + 5 * 60 * 1000)
+  assert.equal(listAfter[0].payment_status, 'expired')
+  assert.equal(service.canResumeOrderPayment(listAfter[0], savedAt + 5 * 60 * 1000), false)
+})

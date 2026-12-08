@@ -160,8 +160,11 @@ async function checkoutHarness({
       updateCartQuantity() {},
     },
     '../services/orderService': {
+      canResumeOrderPayment: () => false,
       createOrder: create,
       generateOrderPayment: generate,
+      getOrders: async () => [],
+      saveGuestOrder: () => {},
       verifyOrderPayment: (id, options) => {
         requests.push({ id, options })
         return verify(id, options)

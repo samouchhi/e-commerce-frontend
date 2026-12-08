@@ -1,6 +1,9 @@
 import api from './api'
+import { createCachedFetcher, createConcurrencyQueue, createKeyedCache } from './cache'
 
 const MAX_PAGES = 12
+const PRODUCTS_TTL_MS = 60_000
+const REVIEWS_TTL_MS = 60_000
 
 const fetchPage = async (page) => {
   const payload = await api.request(`/api/products?page=${page}`)
@@ -10,7 +13,7 @@ const fetchPage = async (page) => {
   return { products, lastPage: Number(payload?.meta?.last_page) || 1 }
 }
 
-export const getProducts = async () => {
+const fetchAllProducts = async () => {
   const first = await fetchPage(1)
   const remainingPages = Math.min(first.lastPage - 1, MAX_PAGES - 1)
   if (remainingPages < 1) return first.products
@@ -22,7 +25,9 @@ export const getProducts = async () => {
   return rest.reduce((products, page) => products.concat(page.products), first.products)
 }
 
-export const getProductReviews = async (productId, page = 1) => {
+export const getProducts = createCachedFetcher(fetchAllProducts, { ttlMs: PRODUCTS_TTL_MS })
+
+const fetchProductReviews = async (productId, page = 1) => {
   const payload = await api.request(`/api/products/${productId}/reviews?page=${page}`)
   if (Array.isArray(payload)) {
     return { data: payload, meta: { current_page: 1, last_page: 1, total: payload.length } }
@@ -33,14 +38,33 @@ export const getProductReviews = async (productId, page = 1) => {
   }
 }
 
+const cachedProductReviews = createKeyedCache(fetchProductReviews, { ttlMs: REVIEWS_TTL_MS })
+
+export const getProductReviews = (productId, page = 1) =>
+  cachedProductReviews(`${productId}:${page}`, productId, page)
+
+export const invalidateProductReviews = (productId) => {
+  if (productId === undefined) {
+    cachedProductReviews.invalidate()
+    ratingSummaryCache.clear()
+    return
+  }
+  const key = String(productId)
+  ratingSummaryCache.delete(key)
+  for (let page = 1; page <= MAX_RATING_PAGES; page += 1) {
+    cachedProductReviews.invalidate(`${key}:${page}`)
+  }
+}
+
 const MAX_RATING_PAGES = 5
 const ratingSummaryCache = new Map()
+const enqueueRatingFetch = createConcurrencyQueue(4)
 
 export const getProductRatingSummary = (productId) => {
   if (!productId) return Promise.resolve({ average: 0, count: 0 })
   const key = String(productId)
   if (!ratingSummaryCache.has(key)) {
-    const request = (async () => {
+    const request = enqueueRatingFetch(async () => {
       try {
         const first = await getProductReviews(productId, 1)
         const lastPage = Math.min(Number(first.meta?.last_page) || 1, MAX_RATING_PAGES)
@@ -67,7 +91,7 @@ export const getProductRatingSummary = (productId) => {
         ratingSummaryCache.delete(key)
         return { average: 0, count: 0 }
       }
-    })()
+    })
     ratingSummaryCache.set(key, request)
   }
   return ratingSummaryCache.get(key)

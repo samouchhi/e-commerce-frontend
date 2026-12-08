@@ -7,7 +7,6 @@ import DetailIcon from '../components/icons/StoreIcon.vue'
 import { Button } from '../components/ui/button'
 import { Skeleton } from '../components/ui/feedback'
 import { Badge } from '../components/ui/badge'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group'
 import { FieldSet, FieldLegend, Separator } from '../components/ui/field'
 import { addToCart as addItemToCart, getCart } from '../services/cartService'
@@ -36,6 +35,10 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const goBack = () => {
+  if (typeof window !== 'undefined' && window.history.length > 1) router.back()
+  else router.push('/products')
+}
 const product = ref(null)
 const products = ref([])
 const settings = ref({})
@@ -148,47 +151,11 @@ const relatedProducts = computed(() => {
         )
         .slice(0, 4)
 })
-const specifications = computed(() => {
-  const values = product.value?.specifications
-  const entries =
-    values && typeof values === 'object' && !Array.isArray(values) ? Object.entries(values) : []
-  if (product.value?.product_code)
-    entries.push([t('productDetail.productCode'), product.value.product_code])
-  if (product.value?.unit?.name) entries.push([t('productDetail.unit'), product.value.unit.name])
-  return entries.filter(([, value]) => value != null && value !== '')
-})
-const sections = computed(() =>
-  [
-    {
-      key: 'description',
-      html: product.value?.description,
-      text: product.value?.short_description,
-    },
-    {
-      key: 'specifications',
-      entries: specifications.value,
-      text: typeof product.value?.specifications === 'string' ? product.value.specifications : '',
-    },
-    {
-      key: 'included',
-      list: Array.isArray(product.value?.whats_included) ? product.value.whats_included : [],
-      text: typeof product.value?.whats_included === 'string' ? product.value.whats_included : '',
-    },
-    {
-      key: 'shippingReturns',
-      entries: [
-        [t('productDetail.shipping'), settings.value.shipping_information],
-        [t('productDetail.returns'), settings.value.returns_information],
-      ].filter(([, value]) => value),
-    },
-  ].filter(
-    (section) =>
-      section.html?.replace(/<[^>]*>/g, '').trim() ||
-      section.text ||
-      section.list?.length ||
-      section.entries?.length,
-  ),
+const descriptionHtml = computed(() =>
+  product.value?.description?.replace(/<[^>]*>/g, '').trim() ? product.value.description : '',
 )
+const descriptionText = computed(() => product.value?.short_description || '')
+const hasDescription = computed(() => Boolean(descriptionHtml.value || descriptionText.value))
 
 const selectOption = (group, value) => {
   if (!optionAvailable(product.value, selections.value, group.key, value)) return
@@ -303,29 +270,18 @@ watch(() => route.params.slug, loadProduct)
   <main
     id="main-content"
     tabindex="-1"
-    class="store-container store-product-detail pt-3 pb-12 md:pt-5 md:pb-16"
+    class="store-container store-product-detail pt-4 pb-12 md:pt-6 md:pb-16"
   >
-    <nav
-      class="mb-4 flex min-w-0 items-center gap-2 text-xs text-muted sm:mb-6"
-      :aria-label="t('productDetail.breadcrumbs')"
-    >
-      <RouterLink
-        to="/"
-        class="shrink-0 py-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-        >{{ t('nav.home') }}</RouterLink
+    <div class="mb-3 sm:mb-4">
+      <button
+        type="button"
+        class="inline-flex size-10 cursor-pointer items-center justify-center rounded-full border border-line bg-paper text-ink transition-colors hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-accent"
+        :aria-label="t('productDetail.backToShop')"
+        @click="goBack"
       >
-      <DetailIcon name="chevron" class="size-3 shrink-0" />
-      <RouterLink
-        :to="{
-          path: '/products',
-          query: product?.category?.id ? { category: product.category.id } : {},
-        }"
-        class="shrink-0 py-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-        >{{ product?.category?.name || t('nav.products') }}</RouterLink
-      >
-      <DetailIcon v-if="product" name="chevron" class="size-3 shrink-0" />
-      <span v-if="product" class="truncate text-ink" aria-current="page">{{ product.name }}</span>
-    </nav>
+        <DetailIcon name="back" class="size-5" />
+      </button>
+    </div>
     <div
       v-if="loading"
       class="grid gap-7 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:gap-10 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:gap-16"
@@ -388,32 +344,35 @@ watch(() => route.params.slug, loadProduct)
               }}</span>
             </div>
             <button
-              v-if="imageAvailable"
               type="button"
-              class="absolute right-3 bottom-3 flex size-11 cursor-zoom-in items-center justify-center rounded-full bg-paper hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-accent"
-              :aria-label="t('productDetail.zoom')"
-              @click="galleryDialog.showModal()"
+              :aria-pressed="wishlisted"
+              :aria-label="
+                t(wishlisted ? 'productDetail.savedToWishlist' : 'productDetail.addToWishlist')
+              "
+              :title="
+                t(wishlisted ? 'productDetail.savedToWishlist' : 'productDetail.addToWishlist')
+              "
+              class="absolute top-3 right-3 z-10 flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border shadow-sm transition-[color,background-color,border-color,transform] duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sale"
+              :class="
+                wishlisted
+                  ? 'border-sale/30 bg-danger-soft text-sale'
+                  : 'border-line bg-paper/90 text-muted backdrop-blur-sm hover:border-sale/40 hover:text-sale'
+              "
+              @click="handleToggleWishlist"
             >
-              <DetailIcon name="zoom" class="size-5" />
+              <svg
+                viewBox="0 0 24 24"
+                class="size-5 stroke-current stroke-[1.7]"
+                :class="wishlisted ? 'fill-current' : 'fill-none'"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
+                />
+              </svg>
             </button>
-            <template v-if="images.length > 1">
-              <button
-                type="button"
-                class="absolute left-3 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-paper hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
-                :aria-label="t('productDetail.previousImage')"
-                @click="chooseImage(selectedImage - 1)"
-              >
-                <DetailIcon name="chevron" class="size-5 rotate-180" />
-              </button>
-              <button
-                type="button"
-                class="absolute right-3 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-paper hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
-                :aria-label="t('productDetail.nextImage')"
-                @click="chooseImage(selectedImage + 1)"
-              >
-                <DetailIcon name="chevron" class="size-5" />
-              </button>
-            </template>
           </div>
           <div
             v-if="images.length > 1"
@@ -446,44 +405,12 @@ watch(() => route.params.slug, loadProduct)
           </div>
         </div>
         <div class="min-w-0 bg-paper md:rounded-2xl md:border md:border-line md:p-6 lg:p-8">
-          <div class="mb-3 flex items-center justify-between gap-3">
+          <div v-if="product.is_best_seller" class="mb-3 flex items-center gap-3">
             <Badge
-              v-if="product.is_best_seller"
               variant="outline"
               class="rounded-full border-accent bg-paper px-3 py-1 text-accent"
               >{{ t('products.bestSeller') }}</Badge
             >
-            <span v-else aria-hidden="true" />
-            <button
-              type="button"
-              :aria-pressed="wishlisted"
-              :aria-label="
-                t(wishlisted ? 'productDetail.savedToWishlist' : 'productDetail.addToWishlist')
-              "
-              :title="
-                t(wishlisted ? 'productDetail.savedToWishlist' : 'productDetail.addToWishlist')
-              "
-              class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-[color,background-color,border-color,transform] duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sale"
-              :class="
-                wishlisted
-                  ? 'border-sale/30 bg-danger-soft text-sale'
-                  : 'border-line bg-paper text-muted hover:border-sale/40 hover:text-sale'
-              "
-              @click="handleToggleWishlist"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                class="size-5 stroke-current stroke-[1.7]"
-                :class="wishlisted ? 'fill-current' : 'fill-none'"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path
-                  d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
-                />
-              </svg>
-            </button>
           </div>
           <h1
             id="product-title"
@@ -567,11 +494,6 @@ watch(() => route.params.slug, loadProduct)
               <span class="hidden text-sm text-muted md:inline">{{ t('cart.quantity') }}</span>
               <div class="grid min-w-0 flex-1 gap-0.5 md:hidden">
                 <span class="text-xl font-semibold text-accent tabular-nums">{{ priceLabel }}</span>
-                <span class="truncate text-xs text-muted">{{
-                  selectedVariant
-                    ? optionLabel(product, selectedVariant.name)
-                    : t('store.chooseOptions')
-                }}</span>
               </div>
               <div
                 class="flex shrink-0 items-center gap-2"
@@ -657,49 +579,22 @@ watch(() => route.params.slug, loadProduct)
           </p>
         </div>
       </section>
-      <section v-if="sections.length" class="mt-12" :aria-label="t('productDetail.description')">
-        <Tabs :key="product.id" :default-value="sections[0].key">
-          <TabsList
-            class="flex w-full flex-wrap justify-start gap-0 rounded-none border-b border-line bg-transparent p-0"
-          >
-            <TabsTrigger
-              v-for="section in sections"
-              :key="section.key"
-              :value="section.key"
-              class="min-h-12 rounded-none border-b-2 border-transparent px-5 py-3 data-[state=active]:border-accent data-[state=active]:bg-transparent data-[state=active]:text-accent data-[state=active]:shadow-none"
-              >{{ t(`productDetail.${section.key}`) }}</TabsTrigger
-            >
-          </TabsList>
-          <TabsContent
-            v-for="section in sections"
-            :key="section.key"
-            :value="section.key"
-            class="mt-6"
-          >
-            <h2 class="sr-only">{{ t(`productDetail.${section.key}`) }}</h2>
-            <div class="max-w-prose pb-5 text-sm leading-7 text-muted">
-              <div
-                v-if="section.html"
-                class="[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-3 [&_img]:max-w-full"
-                v-html="section.html"
-              ></div>
-              <p v-if="section.text" class="whitespace-pre-line">{{ section.text }}</p>
-              <ul v-if="section.list?.length" class="list-disc pl-4">
-                <li v-for="(item, index) in section.list" :key="index">{{ item }}</li>
-              </ul>
-              <dl v-if="section.entries?.length" class="flex flex-col gap-3">
-                <div
-                  v-for="[label, value] in section.entries"
-                  :key="label"
-                  class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-3"
-                >
-                  <dt class="font-medium text-ink">{{ label }}</dt>
-                  <dd class="break-words whitespace-pre-line">{{ value }}</dd>
-                </div>
-              </dl>
-            </div>
-          </TabsContent>
-        </Tabs>
+      <section
+        v-if="hasDescription"
+        class="mt-10 border-t border-line pt-6 sm:mt-12"
+        aria-labelledby="product-description-title"
+      >
+        <h2 id="product-description-title" class="mb-3 text-base font-semibold text-ink">
+          {{ t('productDetail.description') }}
+        </h2>
+        <div class="max-w-prose pb-5 text-sm leading-7 text-muted">
+          <div
+            v-if="descriptionHtml"
+            class="[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-3 [&_img]:max-w-full"
+            v-html="descriptionHtml"
+          ></div>
+          <p v-if="descriptionText" class="whitespace-pre-line">{{ descriptionText }}</p>
+        </div>
       </section>
       <ProductReviews :key="product.id" :product-id="product.id" />
       <section
