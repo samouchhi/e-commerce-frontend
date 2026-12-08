@@ -86,14 +86,27 @@ const itemCount = (count) =>
 const orderCount = (count) =>
   withValues(count === 1 ? 'orders.orderCount' : 'orders.ordersCount', { count })
 
+const displayTimeZone = import.meta.env.VITE_TIME_ZONE || 'Asia/Phnom_Penh'
+
 const formatDate = (date) => {
   const timestamp = date ? Date.parse(date) : NaN
   return Number.isNaN(timestamp)
     ? '—'
     : new Intl.DateTimeFormat(locale.value === 'km' ? 'km-KH' : 'en-US', {
         dateStyle: 'medium',
-        timeStyle: 'short',
-        timeZone: import.meta.env.VITE_TIME_ZONE || 'Asia/Phnom_Penh',
+        timeZone: displayTimeZone,
+      }).format(new Date(timestamp))
+}
+
+const dateKey = (date) => {
+  const timestamp = date ? Date.parse(date) : NaN
+  return Number.isNaN(timestamp)
+    ? 'unknown'
+    : new Intl.DateTimeFormat('en-CA', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        timeZone: displayTimeZone,
       }).format(new Date(timestamp))
 }
 
@@ -226,6 +239,22 @@ const filteredOrders = computed(() => {
     return orders.value.filter((order) => paymentStatus(order) === 'expired')
   if (deliveryFilter.value === 'shipped') return orders.value.filter(isShippedOrder)
   return orders.value.filter(isInProgressOrder)
+})
+
+const groupedOrders = computed(() => {
+  const groups = []
+  const byKey = new Map()
+  for (const order of filteredOrders.value) {
+    const key = dateKey(order.created_at)
+    let group = byKey.get(key)
+    if (!group) {
+      group = { key, label: formatDate(order.created_at), orders: [] }
+      byKey.set(key, group)
+      groups.push(group)
+    }
+    group.orders.push(order)
+  }
+  return groups
 })
 
 const selectedFilterLabel = computed(
@@ -447,143 +476,150 @@ onUnmounted(() => {
           }}</Button>
         </Empty>
         <div v-else class="grid gap-5">
-          <div v-for="(order, index) in filteredOrders" :key="order.id || order.order_number">
-            <div class="mb-2 flex items-center gap-1.5 px-1 text-xs font-bold text-ink">
+          <section v-for="group in groupedOrders" :key="group.key" class="grid gap-2.5">
+            <div class="flex items-center gap-1.5 px-1 text-xs font-bold text-ink">
               <svg :class="[iconClass, 'size-3.5 text-muted']" viewBox="0 0 24 24" aria-hidden="true">
                 <path :d="icons.calendar" />
               </svg>
-              <time :datetime="order.created_at">{{ formatDate(order.created_at) }}</time>
+              <time :datetime="group.key !== 'unknown' ? group.key : undefined">{{
+                group.label
+              }}</time>
             </div>
-            <article
-              class="min-w-0 overflow-hidden rounded-2xl bg-paper ring-1 ring-line/60"
-              :aria-labelledby="`order-${order.id || index}`"
-            >
-              <details class="group/order">
-                <summary
-                  class="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 p-4 transition-colors hover:bg-accent-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink motion-reduce:transition-none sm:grid-cols-[minmax(0,1fr)_minmax(15rem,1fr)_auto] sm:gap-6 sm:p-6 [&::-webkit-details-marker]:hidden"
-                >
-                  <div class="grid min-w-0 gap-1.5">
-                    <h2
-                      :id="`order-${order.id || index}`"
-                      class="m-0 text-base font-semibold leading-snug tracking-tight wrap-anywhere"
-                    >
+            <div class="grid gap-2.5">
+              <article
+                v-for="(order, index) in group.orders"
+                :key="order.id || order.order_number"
+                class="min-w-0 overflow-hidden rounded-2xl bg-paper ring-1 ring-line/60"
+                :aria-labelledby="`order-${order.id || `${group.key}-${index}`}`"
+              >
+                <details class="group/order">
+                  <summary
+                    class="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-3.5 py-3 transition-colors hover:bg-accent-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink motion-reduce:transition-none sm:px-4 sm:py-3.5 [&::-webkit-details-marker]:hidden"
+                  >
+                    <div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <h2
+                        :id="`order-${order.id || `${group.key}-${index}`}`"
+                        class="m-0 text-sm font-semibold leading-snug tracking-tight wrap-anywhere sm:text-base"
+                      >
                       {{ order.order_number || `#${order.id}` }}
                     </h2>
+                    <Badge
+                      v-if="hasPaymentStatus(order)"
+                      :variant="statusVariant(paymentStatus(order))"
+                      class="w-fit"
+                      :aria-label="`${t('orders.payment')}: ${statusLabel(paymentStatus(order))}`"
+                    >
+                      {{ t('orders.payment') }}: {{ statusLabel(paymentStatus(order)) }}
+                    </Badge>
+                    <span
+                      v-if="remainingPaymentSeconds(order) !== null"
+                      class="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning tabular-nums"
+                      role="timer"
+                    >
+                      <svg :class="[iconClass, 'size-3.5']" viewBox="0 0 24 24" aria-hidden="true">
+                        <path :d="icons.clock" />
+                      </svg>
+                      {{
+                        withValues('orders.expiresIn', {
+                          time: formatCountdown(remainingPaymentSeconds(order)),
+                        })
+                      }}
+                    </span>
                   </div>
-                <div class="col-start-2 row-start-1 flex items-center gap-3 sm:col-start-3">
-                  <span
-                    class="text-lg font-semibold text-sale tabular-nums"
-                    :aria-label="`${t('orders.orderTotal')}: ${formatPrice(order.total_amount)}`"
-                    >{{ formatPrice(order.total_amount) }}</span
-                  >
-                  <svg
-                    :class="[
-                      iconClass,
-                      'size-4 text-muted transition-transform group-open/order:rotate-180 motion-reduce:transition-none',
-                    ]"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path :d="icons.chevron" />
-                  </svg>
-                </div>
-                <div
-                  class="col-span-full row-start-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:col-start-1 sm:row-start-2"
-                >
-                  <Badge
-                    v-if="hasPaymentStatus(order)"
-                    :variant="statusVariant(paymentStatus(order))"
-                    class="w-fit"
-                    :aria-label="`${t('orders.payment')}: ${statusLabel(paymentStatus(order))}`"
-                  >
-                    {{ t('orders.payment') }}: {{ statusLabel(paymentStatus(order)) }}
-                  </Badge>
-                  <span
-                    v-if="remainingPaymentSeconds(order) !== null"
-                    class="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-xs font-medium text-warning tabular-nums"
-                    role="timer"
-                  >
-                    <svg :class="[iconClass, 'size-3.5']" viewBox="0 0 24 24" aria-hidden="true">
-                      <path :d="icons.clock" />
-                    </svg>
-                    {{
-                      withValues('orders.expiresIn', {
-                        time: formatCountdown(remainingPaymentSeconds(order)),
-                      })
-                    }}
-                  </span>
-                </div>
-                <div
-                  v-if="paymentStatus(order) === 'pending'"
-                  class="col-span-full flex flex-col items-stretch gap-2.5 rounded-xl bg-accent-soft/50 p-3 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-3.5 sm:py-2.5"
-                >
-                  <p class="m-0 text-xs leading-relaxed text-muted">
-                    {{ t('orders.paymentPendingNotice') }}
-                  </p>
-                  <Button
-                    v-if="canPayOrder(order)"
-                    type="button"
-                    size="sm"
-                    class="min-h-10 w-full rounded-full sm:min-h-9 sm:w-auto"
-                    @click.stop.prevent="openPayment(order)"
-                  >
-                    {{ t('orders.resumePayment') }}
-                  </Button>
-                </div>
-                <StepperRoot
-                  v-else-if="paymentStatus(order) !== 'expired' && shippingStep(order.shipping_status)"
-                  :model-value="shippingStep(order.shipping_status)"
-                  :linear="false"
-                  as="ol"
-                  class="col-span-full m-0 flex list-none p-0 sm:col-span-1 sm:col-start-2 sm:row-start-1"
-                  :aria-label="`${t('orders.delivery')}: ${statusLabel(order.shipping_status)}`"
-                >
-                  <StepperItem
-                    v-for="(step, stepIndex) in shippingSteps"
-                    :key="step.value"
-                    v-slot="{ state }"
-                    as="li"
-                    :step="stepIndex + 1"
-                    class="group/step relative flex min-w-0 flex-1 flex-col items-center gap-2"
-                    :title="t(`orders.status.${step.value}`)"
-                  >
-                    <StepperIndicator
-                      class="relative z-10 flex size-9 items-center justify-center rounded-full bg-accent-soft text-muted ring-4 ring-paper group-data-[state=active]/step:bg-ink group-data-[state=active]/step:text-paper group-data-[state=completed]/step:bg-success-soft group-data-[state=completed]/step:text-success sm:size-10"
+                  <div class="flex items-center gap-2.5">
+                    <span
+                      class="text-base font-semibold text-sale tabular-nums"
+                      :aria-label="`${t('orders.orderTotal')}: ${formatPrice(order.total_amount)}`"
+                      >{{ formatPrice(order.total_amount) }}</span
+                    >
+                    <svg
+                      :class="[
+                        iconClass,
+                        'size-4 text-muted transition-transform group-open/order:rotate-180 motion-reduce:transition-none',
+                      ]"
+                      viewBox="0 0 24 24"
                       aria-hidden="true"
                     >
-                      <svg :class="iconClass" viewBox="0 0 24 24">
-                        <path :d="icons[step.icon]" />
-                      </svg>
-                      <span
-                        v-if="state === 'completed'"
-                        class="absolute -right-1 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-success text-paper ring-2 ring-paper"
-                        ><svg :class="[iconClass, 'size-2.5 stroke-2']" viewBox="0 0 24 24">
-                          <path :d="icons.check" /></svg
-                      ></span>
-                    </StepperIndicator>
-                    <StepperTitle
-                      as="span"
-                      class="text-center text-[11px] leading-relaxed text-muted group-data-[state=active]/step:font-semibold group-data-[state=active]/step:text-ink sm:text-xs"
-                      >{{ t(`orders.status.${step.value}`) }}</StepperTitle
+                      <path :d="icons.chevron" />
+                    </svg>
+                  </div>
+                  <div
+                    v-if="paymentStatus(order) === 'pending'"
+                    class="col-span-full mt-1 flex flex-col items-stretch gap-2 rounded-xl bg-accent-soft/50 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3"
+                  >
+                    <p class="m-0 text-xs leading-relaxed text-muted">
+                      {{ t('orders.paymentPendingNotice') }}
+                    </p>
+                    <Button
+                      v-if="canPayOrder(order)"
+                      type="button"
+                      size="sm"
+                      class="min-h-9 w-full rounded-full sm:w-auto"
+                      @click.stop.prevent="openPayment(order)"
                     >
-                    <StepperSeparator
-                      v-if="stepIndex < shippingSteps.length - 1"
-                      class="absolute top-[1.125rem] right-[calc(-50%+1.35rem)] left-[calc(50%+1.35rem)] h-px bg-line data-[state=completed]:bg-success-line sm:top-5 sm:right-[calc(-50%+1.5rem)] sm:left-[calc(50%+1.5rem)]"
-                    />
-                  </StepperItem>
-                </StepperRoot>
-                <Badge
-                  v-else-if="paymentStatus(order) !== 'expired'"
-                  :variant="statusVariant(order.shipping_status)"
-                  class="col-span-full w-fit gap-2 sm:col-span-1 sm:col-start-2 sm:row-start-1"
-                  :aria-label="`${t('orders.delivery')}: ${statusLabel(order.shipping_status)}`"
-                >
-                  <svg :class="[iconClass, 'size-4']" viewBox="0 0 24 24" aria-hidden="true">
-                    <path :d="icons.truck" /></svg
-                  >{{ statusLabel(order.shipping_status) }}
-                </Badge>
-              </summary>
-              <div class="border-t border-line px-4 pt-4 pb-4 sm:px-6 sm:pb-6">
+                      {{ t('orders.resumePayment') }}
+                    </Button>
+                  </div>
+                </summary>
+                <div class="border-t border-line px-3.5 pt-3.5 pb-4 sm:px-4 sm:pb-4">
+                  <StepperRoot
+                    v-if="
+                      paymentStatus(order) !== 'pending' &&
+                      paymentStatus(order) !== 'expired' &&
+                      shippingStep(order.shipping_status)
+                    "
+                    :model-value="shippingStep(order.shipping_status)"
+                    :linear="false"
+                    as="ol"
+                    class="m-0 mb-4 flex list-none p-0"
+                    :aria-label="`${t('orders.delivery')}: ${statusLabel(order.shipping_status)}`"
+                  >
+                    <StepperItem
+                      v-for="(step, stepIndex) in shippingSteps"
+                      :key="step.value"
+                      v-slot="{ state }"
+                      as="li"
+                      :step="stepIndex + 1"
+                      class="group/step relative flex min-w-0 flex-1 flex-col items-center gap-2"
+                      :title="t(`orders.status.${step.value}`)"
+                    >
+                      <StepperIndicator
+                        class="relative z-10 flex size-9 items-center justify-center rounded-full bg-accent-soft text-muted ring-4 ring-paper group-data-[state=active]/step:bg-ink group-data-[state=active]/step:text-paper group-data-[state=completed]/step:bg-success-soft group-data-[state=completed]/step:text-success sm:size-10"
+                        aria-hidden="true"
+                      >
+                        <svg :class="iconClass" viewBox="0 0 24 24">
+                          <path :d="icons[step.icon]" />
+                        </svg>
+                        <span
+                          v-if="state === 'completed'"
+                          class="absolute -right-1 -bottom-0.5 flex size-4 items-center justify-center rounded-full bg-success text-paper ring-2 ring-paper"
+                          ><svg :class="[iconClass, 'size-2.5 stroke-2']" viewBox="0 0 24 24">
+                            <path :d="icons.check" /></svg
+                        ></span>
+                      </StepperIndicator>
+                      <StepperTitle
+                        as="span"
+                        class="text-center text-[11px] leading-relaxed text-muted group-data-[state=active]/step:font-semibold group-data-[state=active]/step:text-ink sm:text-xs"
+                        >{{ t(`orders.status.${step.value}`) }}</StepperTitle
+                      >
+                      <StepperSeparator
+                        v-if="stepIndex < shippingSteps.length - 1"
+                        class="absolute top-[1.125rem] right-[calc(-50%+1.35rem)] left-[calc(50%+1.35rem)] h-px bg-line data-[state=completed]:bg-success-line sm:top-5 sm:right-[calc(-50%+1.5rem)] sm:left-[calc(50%+1.5rem)]"
+                      />
+                    </StepperItem>
+                  </StepperRoot>
+                  <Badge
+                    v-else-if="
+                      paymentStatus(order) !== 'pending' && paymentStatus(order) !== 'expired'
+                    "
+                    :variant="statusVariant(order.shipping_status)"
+                    class="mb-4 w-fit gap-2"
+                    :aria-label="`${t('orders.delivery')}: ${statusLabel(order.shipping_status)}`"
+                  >
+                    <svg :class="[iconClass, 'size-4']" viewBox="0 0 24 24" aria-hidden="true">
+                      <path :d="icons.truck" /></svg
+                    >{{ statusLabel(order.shipping_status) }}
+                  </Badge>
                 <template v-if="(order.items || []).length">
                   <div class="mb-4 flex items-center gap-2 text-xs text-muted">
                     <svg :class="[iconClass, 'size-4']" viewBox="0 0 24 24" aria-hidden="true">
@@ -671,10 +707,11 @@ onUnmounted(() => {
                 >
                   {{ t('orders.resumePayment') }}
                 </Button>
-              </div>
-            </details>
-            </article>
-          </div>
+                </div>
+              </details>
+              </article>
+            </div>
+          </section>
         </div>
       </TabsContent>
     </Tabs>

@@ -133,6 +133,13 @@ const startOrderPayment = async () => {
     }
   } catch (error) {
     if (pageUnmounted || session !== paymentSession) return
+    if (
+      [404, 409, 422].includes(error?.status) ||
+      /expired|not pending/i.test(error?.message || '')
+    ) {
+      clearPendingOrder()
+      paymentExpired.value = true
+    }
     errorMessage.value = apiError(error, t('checkout.khqrError'))
   } finally {
     if (session === paymentSession) isLoadingQr.value = false
@@ -187,6 +194,7 @@ const checkPayment = async () => {
   } catch (error) {
     if (pageUnmounted || session !== paymentSession || error.name === 'AbortError') return
     if ([401, 403, 404, 409, 422].includes(error.status)) {
+      if ([404, 409, 422].includes(error.status)) clearPendingOrder()
       errorMessage.value = apiError(error, t('checkout.paymentCheckError'))
       paymentDetails.value = null
       paymentQrImage.value = ''
@@ -227,15 +235,15 @@ onUnmounted(() => {
         </span>
         <div class="grid gap-1.5">
           <h1 class="m-0 text-2xl font-semibold tracking-tight text-ink">
-            {{ t('checkout.orderComplete') }}
+            {{ t('checkout.orderCompleted') }}
           </h1>
           <p class="m-0 text-sm leading-relaxed text-muted">
-            {{ t('checkout.paymentConfirmed') }}
+            {{ t('checkout.paymentConfirmedThanks') }}
           </p>
         </div>
         <div class="grid gap-2 rounded-2xl border border-line bg-accent-soft/60 p-4 text-sm">
           <div class="flex items-center justify-between gap-3">
-            <span class="text-muted">{{ t('orders.orderNumber') }}</span>
+            <span class="text-muted">{{ t('checkout.orderNumber') }}</span>
             <strong class="font-semibold text-ink">{{ orderNumber }}</strong>
           </div>
           <div class="flex items-center justify-between gap-3">
@@ -364,9 +372,11 @@ onUnmounted(() => {
             "
             :description="errorMessage || paymentWarning"
             :action="
-              paymentDetails && !paymentExpired
-                ? t('checkout.checkPaymentAgain')
-                : t('checkout.retryAddresses')
+              paymentExpired
+                ? ''
+                : paymentDetails
+                  ? t('checkout.checkPaymentAgain')
+                  : t('checkout.retryAddresses')
             "
             :busy="isVerifying || isLoadingQr"
             @retry="paymentDetails && !paymentExpired ? checkPayment() : startOrderPayment()"

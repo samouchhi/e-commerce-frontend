@@ -260,13 +260,70 @@ test('expired payment responses and legacy pending orders are surfaced in guest 
   await orders.evaluate()
 
   const service = orders.namespace
-  const listBefore = service.getGuestOrders(savedAt + 5 * 60 * 1000)
+  const listBefore = service.getGuestOrders(savedAt + 60 * 1000)
   assert.equal(listBefore.length, 1)
   assert.equal(listBefore[0].id, 88)
   assert.equal(listBefore[0].payment_status, 'pending')
 
+  const listAfterTtl = service.getGuestOrders(savedAt + 2 * 60 * 1000 + 1000)
+  assert.equal(listAfterTtl[0].payment_status, 'expired')
+
   await assert.rejects(service.generateOrderPayment(88), (error) => error.status === 409)
-  const listAfter = service.getGuestOrders(savedAt + 5 * 60 * 1000)
+  assert.equal(storage.has('mongkol_pending_order'), false)
+  const listAfter = service.getGuestOrders(savedAt + 60 * 1000)
   assert.equal(listAfter[0].payment_status, 'expired')
-  assert.equal(service.canResumeOrderPayment(listAfter[0], savedAt + 5 * 60 * 1000), false)
+  assert.equal(service.canResumeOrderPayment(listAfter[0], savedAt + 60 * 1000), false)
+})
+
+test('422 non-pending payment error clears cached pending order and marks guest order expired', async () => {
+  const storage = new Map()
+  const savedAt = Date.parse('2026-09-10T10:00:00Z')
+  storage.set(
+    'mongkol_pending_order',
+    JSON.stringify({
+      id: 60024,
+      order_number: 'ORD-SXZVCC',
+      total_amount: 0.1,
+      savedAt,
+    }),
+  )
+  const context = createContext({
+    fetch: async () =>
+      Response.json({ message: 'Order is not pending payment.' }, { status: 422 }),
+    localStorage: {
+      getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key),
+    },
+  })
+  const api = new SourceTextModule(
+    await readFile(new URL('../src/services/api.js', import.meta.url), 'utf8'),
+    {
+      context,
+      initializeImportMeta: (meta) => {
+        meta.env = { VITE_API_URL: 'https://api.example.test' }
+      },
+    },
+  )
+  const orders = new SourceTextModule(
+    await readFile(new URL('../src/services/orderService.js', import.meta.url), 'utf8'),
+    { context },
+  )
+  await api.link(() => {})
+  await orders.link(() => api)
+  await orders.evaluate()
+
+  const service = orders.namespace
+  service.saveGuestOrder({
+    id: 60024,
+    order_number: 'ORD-SXZVCC',
+    payment_status: 'pending',
+  })
+
+  await assert.rejects(
+    service.generateOrderPayment(60024),
+    (error) => error.status === 422 && error.message === 'Order is not pending payment.',
+  )
+  assert.equal(storage.has('mongkol_pending_order'), false)
+  assert.equal(service.getGuestOrders(savedAt + 30 * 1000)[0].payment_status, 'expired')
 })

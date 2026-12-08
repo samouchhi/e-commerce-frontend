@@ -10,7 +10,6 @@ const router = useRouter()
 const user = ref(getUser())
 const signingOut = ref(false)
 
-const userName = computed(() => user.value?.name || user.value?.email || t('profile.account'))
 const userEmail = computed(() =>
   user.value?.name && user.value?.email ? user.value.email : '',
 )
@@ -41,18 +40,15 @@ onUnmounted(() => {
 
 <template>
   <main id="main-content" tabindex="-1" class="store-auth-page">
-    <Card as="section" class="store-auth-card" aria-labelledby="profile-title">
-      <CardHeader class="items-center text-center">
+    <Card as="section" class="store-auth-card" :aria-label="t('profile.account')">
+      <CardHeader class="justify-items-center text-center">
         <span
-          class="mb-2 flex size-16 items-center justify-center rounded-full bg-accent-soft text-ink"
+          class="mx-auto mb-2 flex size-16 items-center justify-center rounded-full bg-accent-soft text-ink"
           aria-hidden="true"
         >
           <StoreIcon name="user" class="size-7" />
         </span>
         <p class="m-0 text-xs font-medium text-muted">{{ t('profile.signedInAs') }}</p>
-        <h1 id="profile-title" class="m-0 mt-1 max-w-full truncate text-xl font-bold text-ink">
-          {{ userName }}
-        </h1>
         <p v-if="userEmail" class="m-0 mt-0.5 max-w-full truncate text-xs text-muted">
           {{ userEmail }}
         </p>

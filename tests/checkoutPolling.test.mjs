@@ -679,3 +679,53 @@ test('guest checkout proceeds without login, skips saved addresses, and creates 
   assert.equal(h.view.isSubmitted.value, true)
   assert.equal(h.view.order.value.id, 88)
 })
+
+test('checkout creates a new order once the 2-minute pending order TTL expires', async () => {
+  let created = 0
+  const h = await checkoutHarness({
+    create: async () => ({ id: 100 + ++created }),
+  })
+  await h.view.submitOrder()
+  assert.equal(created, 1)
+  assert.equal(h.view.order.value.id, 101)
+
+  h.view.closePaymentModal()
+  h.advance(2 * 60 * 1000 + 1000)
+
+  await h.view.submitOrder()
+  assert.equal(created, 2)
+  assert.equal(h.view.order.value.id, 102)
+})
+
+test('non-pending 422 payment error clears the cached order so checkout can create a new one', async () => {
+  let created = 0
+  let attempts = 0
+  const h = await checkoutHarness({
+    create: async () => ({ id: 200 + ++created }),
+    generate: async () => {
+      attempts += 1
+      if (attempts === 1) {
+        const error = new Error('Order is not pending payment.')
+        error.status = 422
+        throw error
+      }
+      return {
+        qr_image: 'data:image/png;base64,test',
+        deeplink_url: 'abamobilebank://ababank.com?type=payway&qrcode=test',
+        amount: '5.00',
+        currency: 'USD',
+        merchant_name: 'Test Merchant',
+        expires_at: new Date(TEST_NOW + 120000).toISOString(),
+      }
+    },
+  })
+  await h.view.submitOrder()
+  assert.equal(created, 1)
+  assert.equal(h.view.order.value, null)
+  assert.equal(h.view.paymentExpired.value, true)
+
+  h.view.closePaymentModal()
+  await h.view.submitOrder()
+  assert.equal(created, 2)
+  assert.equal(h.view.order.value.id, 202)
+})

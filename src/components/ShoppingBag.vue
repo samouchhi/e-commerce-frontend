@@ -1,6 +1,6 @@
 <script setup>
 import StoreIcon from './icons/StoreIcon.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent } from 'reka-ui'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from './ui/dialog.js'
@@ -44,6 +44,118 @@ const emit = defineEmits([
 ])
 const clearRequested = ref(false)
 const failedImages = ref(new Set())
+const expanded = ref(false)
+const isDragging = ref(false)
+const dragHeightPx = ref(null)
+const dragOffsetY = ref(0)
+
+let dragState = null
+
+const resetSheetDrag = () => {
+  expanded.value = false
+  isDragging.value = false
+  dragHeightPx.value = null
+  dragOffsetY.value = 0
+  dragState = null
+}
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (!isOpen) resetSheetDrag()
+  },
+)
+
+const isMobileViewport = () => typeof window !== 'undefined' && window.innerWidth < 768
+
+const onDragStart = (event) => {
+  if (!isMobileViewport()) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  if (event.target?.closest?.('button:not([data-sheet-handle]), a, input, select')) return
+  const drawer = document.getElementById('bag-drawer')
+  if (!drawer) return
+  event.currentTarget?.setPointerCapture?.(event.pointerId)
+  dragState = {
+    pointerId: event.pointerId,
+    startY: event.clientY,
+    startTime: Date.now(),
+    startHeight: drawer.getBoundingClientRect().height,
+    viewportHeight: window.innerHeight || drawer.getBoundingClientRect().height,
+    moved: false,
+    fromHandle: Boolean(event.target?.closest?.('[data-sheet-handle]')),
+  }
+}
+
+const onDragMove = (event) => {
+  if (!dragState || event.pointerId !== dragState.pointerId) return
+  const deltaY = event.clientY - dragState.startY
+  if (!dragState.moved && Math.abs(deltaY) < 4) return
+  dragState.moved = true
+  isDragging.value = true
+
+  if (expanded.value) {
+    const nextHeight = Math.min(
+      dragState.viewportHeight,
+      Math.max(dragState.viewportHeight * 0.45, dragState.startHeight - deltaY),
+    )
+    dragHeightPx.value = nextHeight
+    dragOffsetY.value = 0
+  } else if (deltaY < 0) {
+    dragHeightPx.value = Math.min(dragState.viewportHeight, dragState.startHeight - deltaY)
+    dragOffsetY.value = 0
+  } else {
+    dragHeightPx.value = null
+    dragOffsetY.value = deltaY
+  }
+}
+
+const onDragEnd = (event) => {
+  if (!dragState || (event && event.pointerId !== dragState.pointerId)) return
+  const state = dragState
+  dragState = null
+  const deltaY = event ? event.clientY - state.startY : 0
+  const velocity = deltaY / Math.max(1, Date.now() - state.startTime)
+
+  isDragging.value = false
+  dragHeightPx.value = null
+  dragOffsetY.value = 0
+
+  if (!state.moved) {
+    if (state.fromHandle) expanded.value = !expanded.value
+    return
+  }
+
+  if (expanded.value) {
+    if (deltaY > 220 || (deltaY > 110 && velocity > 0.75)) {
+      close()
+    } else if (deltaY > 50 || velocity > 0.35) {
+      expanded.value = false
+    }
+  } else if (deltaY < -45 || velocity < -0.35) {
+    expanded.value = true
+  } else if (deltaY > 90 || (deltaY > 40 && velocity > 0.5)) {
+    close()
+  }
+}
+
+const sheetStyle = computed(() => {
+  if (dragHeightPx.value !== null) {
+    return {
+      height: `${Math.round(dragHeightPx.value)}px`,
+      maxHeight: '100dvh',
+      animation: 'none',
+      transition: 'none',
+    }
+  }
+  if (dragOffsetY.value > 0) {
+    return {
+      transform: `translateY(${Math.round(dragOffsetY.value)}px)`,
+      animation: 'none',
+      transition: 'none',
+    }
+  }
+  return undefined
+})
 const count = computed(() => props.items.reduce((total, item) => total + Number(item.quantity), 0))
 const unavailableCount = computed(() => props.items.filter((item) => item.unavailable).length)
 const productFor = (item) => props.products.find((product) => product.id === item.productId)
@@ -83,6 +195,7 @@ const confirmClear = () => {
 }
 const close = () => {
   cancelRemoval()
+  resetSheetDrag()
   emit('update:open', false)
 }
 </script>
@@ -92,10 +205,30 @@ const close = () => {
     <DialogContent
       id="bag-drawer"
       sheet
-      class="max-w-[520px]"
+      :class="[
+        'md:max-w-[520px] max-md:transition-[height,max-height,border-radius] max-md:duration-250 max-md:ease-out',
+        expanded && 'max-md:h-[100dvh] max-md:max-h-[100dvh] max-md:rounded-t-none',
+      ]"
+      :style="sheetStyle"
       @close-auto-focus="emit('closeAutoFocus', $event)"
     >
-      <header class="grid shrink-0 gap-2 px-4 pt-4 pb-3 sm:px-5">
+      <div
+        class="shrink-0 touch-none select-none max-md:cursor-grab max-md:active:cursor-grabbing"
+        @pointerdown="onDragStart"
+        @pointermove="onDragMove"
+        @pointerup="onDragEnd"
+        @pointercancel="onDragEnd"
+      >
+        <button
+          type="button"
+          data-sheet-handle
+          class="hidden w-full items-center justify-center pt-2.5 pb-1 focus-visible:outline-none max-md:flex"
+          :aria-label="expanded ? t('cart.closeBag') : t('cart.yourItems')"
+          :aria-expanded="expanded"
+        >
+          <span class="h-1 w-10 rounded-full bg-ink/20" aria-hidden="true" />
+        </button>
+        <header class="grid gap-2 px-4 pt-2 pb-3 md:pt-4 sm:px-5">
         <div class="flex items-center justify-between gap-3">
           <div class="grid gap-1">
             <DialogTitle class="m-0 flex items-center gap-2.5 text-base font-semibold tracking-tight sm:text-lg"
@@ -190,7 +323,8 @@ const close = () => {
             }}
           </p></Alert
         >
-      </header>
+        </header>
+      </div>
       <Separator />
       <div
         class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5"
@@ -399,7 +533,7 @@ const close = () => {
       </div>
       <footer
         v-if="items.length"
-        class="grid shrink-0 gap-3 border-t border-line bg-paper px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5"
+        class="grid shrink-0 gap-3 border-t border-line bg-paper px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:border-white/60 max-md:bg-white/55 sm:px-5"
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
           <span class="text-base font-semibold">{{ t('cart.total') }}</span

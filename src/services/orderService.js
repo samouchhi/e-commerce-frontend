@@ -3,7 +3,7 @@ import api from './api'
 const GUEST_TOKENS_KEY = 'mongkol_guest_order_tokens'
 const GUEST_ORDERS_KEY = 'mongkol_guest_orders'
 const LEGACY_PENDING_ORDER_KEY = 'mongkol_pending_order'
-const LEGACY_PENDING_ORDER_TTL_MS = 15 * 60 * 1000
+const LEGACY_PENDING_ORDER_TTL_MS = 2 * 60 * 1000
 const MAX_GUEST_ORDERS = 50
 
 const normalizeStatus = (status) =>
@@ -85,6 +85,23 @@ const writeStoredGuestOrders = (orders) => {
     localStorage.setItem(GUEST_ORDERS_KEY, JSON.stringify(orders.slice(0, MAX_GUEST_ORDERS)))
   } catch {
     // Ignore storage errors.
+  }
+}
+
+const clearLegacyPendingOrder = (orderId) => {
+  try {
+    const raw = localStorage.getItem(LEGACY_PENDING_ORDER_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (!orderId || !parsed?.id || String(parsed.id) === String(orderId)) {
+      localStorage.removeItem(LEGACY_PENDING_ORDER_KEY)
+    }
+  } catch {
+    try {
+      localStorage.removeItem(LEGACY_PENDING_ORDER_KEY)
+    } catch {
+      // Ignore storage errors.
+    }
   }
 }
 
@@ -249,9 +266,15 @@ export const generateOrderPayment = async (orderId) => {
       headers: guestHeadersFor(orderId),
     })
   } catch (error) {
-    if (error?.status === 409 || /expired/i.test(error?.message || '')) {
+    if (
+      error?.status === 404 ||
+      error?.status === 409 ||
+      error?.status === 422 ||
+      /expired|not pending/i.test(error?.message || '')
+    ) {
       updateGuestOrder(orderId, { payment_status: 'expired' })
       clearGuestOrderToken(orderId)
+      clearLegacyPendingOrder(orderId)
     }
     throw error
   }
@@ -288,9 +311,11 @@ export const verifyOrderPayment = async (orderId, options = {}) => {
   if (status === 'paid') {
     updateGuestOrder(orderId, { payment_status: 'paid', payment_expires_at: null })
     clearGuestOrderToken(orderId)
+    clearLegacyPendingOrder(orderId)
   } else if (status === 'expired') {
     updateGuestOrder(orderId, { payment_status: 'expired' })
     clearGuestOrderToken(orderId)
+    clearLegacyPendingOrder(orderId)
   } else if (status === 'pending' && result?.expires_at) {
     updateGuestOrder(orderId, { payment_status: 'pending', payment_expires_at: result.expires_at })
   }

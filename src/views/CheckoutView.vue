@@ -235,7 +235,7 @@ const schedulePaymentCheck = (delay = 3000) => {
   }
 }
 const PENDING_ORDER_KEY = 'mongkol_pending_order'
-const PENDING_ORDER_TTL_MS = 15 * 60 * 1000
+const PENDING_ORDER_TTL_MS = 2 * 60 * 1000
 const readPendingOrder = () => {
   try {
     const raw = localStorage.getItem(PENDING_ORDER_KEY)
@@ -273,6 +273,20 @@ const errorMessage = ref('')
 const paymentQrImage = ref('')
 const paymentWarning = ref('')
 const order = ref(readPendingOrder())
+let orderSavedAt = Number(order.value?.savedAt || 0)
+const clearPendingOrder = () => {
+  order.value = null
+  orderSavedAt = 0
+  savePendingOrder(null)
+}
+const hasActivePendingOrder = () => {
+  if (!orderIdFrom(order.value)) return false
+  if (orderSavedAt > 0 && Date.now() - orderSavedAt > PENDING_ORDER_TTL_MS) {
+    clearPendingOrder()
+    return false
+  }
+  return true
+}
 const form = ref({ name: '', phone: '', address: '', city: '', note: '' })
 const addresses = ref([])
 const addressesLoaded = ref(false)
@@ -674,6 +688,13 @@ const startOrderPayment = async () => {
     }
   } catch (error) {
     if (!isSubmitted.value || session !== paymentSession) return
+    if (
+      [404, 409, 422].includes(error?.status) ||
+      /expired|not pending/i.test(error?.message || '')
+    ) {
+      clearPendingOrder()
+      paymentExpired.value = true
+    }
     errorMessage.value = apiError(error, t('checkout.khqrError'))
   }
 }
@@ -682,7 +703,7 @@ const prepareOrder = async () => {
   if (!(await checkSession())) return
   if (isSubmitting.value || isLoadingAddresses.value || isDeletingAddress.value) return
   errorMessage.value = ''
-  if (orderIdFrom(order.value)) {
+  if (hasActivePendingOrder()) {
     const existingOrderId = orderIdFrom(order.value)
     if (typeof router?.push === 'function') {
       await router.push({
@@ -753,6 +774,7 @@ const prepareOrder = async () => {
     const orderId = orderIdFrom(createdOrder)
     if (!orderId) throw new Error(t('checkout.missingOrderId'))
     order.value = createdOrder?.data || createdOrder
+    orderSavedAt = Date.now()
     if (!isLoggedIn.value) {
       saveGuestOrder({
         id: orderId,
@@ -805,6 +827,7 @@ const prepareOrder = async () => {
         const pending = existingOrders.find(canResumeOrderPayment)
         if (pending && !checkoutUnmounted) {
           order.value = pending
+          orderSavedAt = Date.now()
           savePendingOrder(pending)
           await router.push({
             name: 'checkout-payment',
@@ -861,9 +884,11 @@ const checkPayment = async () => {
 
     if (result.success === true && result.status === 'paid') {
       clearCart()
+      clearPendingOrder()
       paymentCompleted.value = true
       stopPaymentPolling()
     } else if (result.status === 'expired') {
+      clearPendingOrder()
       paymentExpired.value = true
       remainingSeconds.value = 0
       paymentQrImage.value = ''
@@ -873,6 +898,7 @@ const checkPayment = async () => {
   } catch (error) {
     if (!isSubmitted.value || session !== paymentSession || error.name === 'AbortError') return
     if ([401, 403, 404, 409, 422].includes(error.status)) {
+      if ([404, 409, 422].includes(error.status)) clearPendingOrder()
       errorMessage.value = apiError(error, t('checkout.paymentCheckError'))
       paymentDetails.value = null
       paymentQrImage.value = ''

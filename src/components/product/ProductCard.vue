@@ -298,30 +298,18 @@ const purchase = async (buyNow = false, event = null) => {
             formatPrice(pricing.originalPrice)
           }}</s>
         </div>
-        <div class="grid w-full grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            class="store-product-button w-full border-accent bg-paper whitespace-normal px-2.5 text-xs text-accent hover:bg-accent hover:text-white"
-            :disabled="!canPurchase"
-            :aria-label="addLabel"
-            :title="addLabel"
-            @click="purchase(false, $event)"
-          >
-            <StoreIcon name="bag" class="size-4 shrink-0" />
-            <span>{{ addLabel }}</span>
-          </Button>
-          <Button
-            type="button"
-            class="store-product-button w-full whitespace-normal px-2.5 text-xs"
-            :disabled="!canPurchase"
-            :aria-label="t('productDetail.buyNow')"
-            :title="t('productDetail.buyNow')"
-            @click="purchase(true)"
-          >
-            <span>{{ t('productDetail.buyNow') }}</span>
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          class="size-10 min-h-0 shrink-0 rounded-full border border-ink/10 bg-white/90 text-ink backdrop-blur-xl backdrop-saturate-180 shadow-[0_6px_18px_rgba(17,17,17,0.16),0_2px_6px_rgba(17,17,17,0.1),inset_0_1px_0_rgba(255,255,255,1)] hover:border-ink/20 hover:bg-white hover:shadow-[0_10px_24px_rgba(17,17,17,0.2),0_3px_8px_rgba(17,17,17,0.12),inset_0_1px_0_rgba(255,255,255,1)]"
+          :disabled="!canPurchase"
+          :aria-label="addLabel"
+          :title="addLabel"
+          @click="purchase(false, $event)"
+        >
+          <StoreIcon name="plus" class="size-4" />
+        </Button>
       </div>
       <p v-if="feedback" class="text-xs text-danger" role="alert">{{ t(feedback) }}</p>
     </div>
