@@ -298,18 +298,29 @@ const purchase = async (buyNow = false, event = null) => {
             formatPrice(pricing.originalPrice)
           }}</s>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          class="size-10 min-h-0 shrink-0 rounded-full border border-ink/10 bg-white/90 text-ink backdrop-blur-xl backdrop-saturate-180 shadow-[0_6px_18px_rgba(17,17,17,0.16),0_2px_6px_rgba(17,17,17,0.1),inset_0_1px_0_rgba(255,255,255,1)] hover:border-ink/20 hover:bg-white hover:shadow-[0_10px_24px_rgba(17,17,17,0.2),0_3px_8px_rgba(17,17,17,0.12),inset_0_1px_0_rgba(255,255,255,1)]"
-          :disabled="!canPurchase"
-          :aria-label="addLabel"
-          :title="addLabel"
-          @click="purchase(false, $event)"
-        >
-          <StoreIcon name="plus" class="size-4" />
-        </Button>
+        <div class="store-product-actions grid w-full grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="h-auto min-h-9 w-full min-w-0 rounded-full border-line bg-white/90 px-2.5 py-2 text-xs leading-tight text-ink whitespace-normal shadow-[0_2px_8px_rgba(17,17,17,0.06),inset_0_1px_0_rgba(255,255,255,1)] backdrop-blur-md hover:border-ink/25 hover:bg-accent-soft"
+            :disabled="!canPurchase"
+            :aria-label="addLabel"
+            @click="purchase(false, $event)"
+          >
+            <StoreIcon name="bag" class="size-3.5 shrink-0" />
+            <span>{{ addLabel }}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            class="h-auto min-h-9 w-full min-w-0 rounded-full bg-ink px-2.5 py-2 text-xs leading-tight text-white whitespace-normal hover:bg-accent-strong"
+            :disabled="!canPurchase"
+            @click="purchase(true, $event)"
+          >
+            {{ t('productDetail.buyNow') }}
+          </Button>
+        </div>
       </div>
       <p v-if="feedback" class="text-xs text-danger" role="alert">{{ t(feedback) }}</p>
     </div>

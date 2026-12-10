@@ -17,7 +17,11 @@ defineProps({ count: { type: Number, default: 8 } })
         <Skeleton class="h-4 w-3/4" />
         <Skeleton class="h-4 w-1/2" />
         <div class="store-product-purchase">
-          <Skeleton class="h-6 w-20" /><Skeleton class="size-10 shrink-0 rounded-full" />
+          <Skeleton class="h-6 w-20" />
+          <div class="grid w-full grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <Skeleton class="h-9 w-full rounded-full" />
+            <Skeleton class="h-9 w-full rounded-full" />
+          </div>
         </div>
       </div>
     </div>

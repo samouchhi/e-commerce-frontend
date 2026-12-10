@@ -175,24 +175,15 @@ onMounted(() => {
       aria-labelledby="home-bestsellers-title"
     >
       <div class="home-section-heading">
-        <h2 id="home-bestsellers-title" class="home-heading">
+        <hr class="m-0 flex-1 border-0 border-t border-line" aria-hidden="true" />
+        <h2 id="home-bestsellers-title" class="home-heading shrink-0">
           {{
             showcase.isBestSellerFallback && !productsLoading
               ? t('home.featuredProducts')
               : t('home.bestSellers')
           }}
         </h2>
-        <RouterLink
-          v-if="!productsFailed"
-          :to="{
-            path: '/products',
-            query: showcase.isBestSellerFallback ? {} : { sort: 'best-seller' },
-          }"
-          class="home-text-link"
-        >
-          {{ t('home.viewAll') }}
-          <StoreIcon name="arrow" class="size-4 shrink-0" />
-        </RouterLink>
+        <hr class="m-0 flex-1 border-0 border-t border-line" aria-hidden="true" />
       </div>
 
       <ProductGridSkeleton v-if="productsLoading" :count="4" />
@@ -207,24 +198,41 @@ onMounted(() => {
       </Alert>
 
       <ProductList v-else :products="showcase.bestSellers" />
+
+      <div v-if="!productsFailed" class="mt-6 flex justify-center">
+        <RouterLink
+          :to="{
+            path: '/products',
+            query: showcase.isBestSellerFallback ? {} : { sort: 'best-seller' },
+          }"
+          class="home-text-link"
+        >
+          {{ t('home.viewAll') }}
+          <StoreIcon name="arrow" class="size-4 shrink-0" />
+        </RouterLink>
+      </div>
     </section>
 
     <!-- 5. Promotions (auto-hidden when empty or failed) -->
     <section
       v-if="!productsLoading && !productsFailed && showcase.promotions.length"
-      class="home-section border-t border-line pt-8 md:pt-10"
+      class="home-section"
       aria-labelledby="home-promotions-title"
     >
       <div class="home-section-heading">
-        <h2 id="home-promotions-title" class="home-heading">
+        <hr class="m-0 flex-1 border-0 border-t border-line" aria-hidden="true" />
+        <h2 id="home-promotions-title" class="home-heading shrink-0">
           {{ t('home.promotions') }}
         </h2>
+        <hr class="m-0 flex-1 border-0 border-t border-line" aria-hidden="true" />
+      </div>
+      <ProductList :products="showcase.promotions" />
+      <div class="mt-6 flex justify-center">
         <RouterLink to="/promotion" class="home-text-link">
           {{ t('home.viewAll') }}
           <StoreIcon name="arrow" class="size-4 shrink-0" />
         </RouterLink>
       </div>
-      <ProductList :products="showcase.promotions" />
     </section>
 
     <!-- 5. Brand & Gifting Editorial Band -->
@@ -269,9 +277,11 @@ onMounted(() => {
     <!-- 6. Customer Reviews (auto-hidden when none qualify) -->
     <section v-if="reviews.length" class="home-section" aria-labelledby="home-reviews-title">
       <div class="home-section-heading">
-        <h2 id="home-reviews-title" class="home-heading">
+        <hr class="m-0 flex-1 border-0 border-t border-line" aria-hidden="true" />
+        <h2 id="home-reviews-title" class="home-heading shrink-0">
           {{ t('reviews.title') }}
         </h2>
+        <hr class="m-0 flex-1 border-0 border-t border-line" aria-hidden="true" />
       </div>
       <div class="grid gap-5 md:grid-cols-3">
         <article
@@ -317,22 +327,17 @@ onMounted(() => {
 }
 
 .home-section-heading {
-  position: relative;
   display: flex;
-  flex-direction: column;
+  width: 100%;
   align-items: center;
-  justify-content: center;
-  row-gap: 0.25rem;
+  gap: 1rem;
   margin-bottom: 1.5rem;
   text-align: center;
 }
 
 @media (min-width: 640px) {
-  .home-section-heading .home-text-link {
-    position: absolute;
-    right: 0;
-    top: 50%;
-    transform: translateY(-50%);
+  .home-section-heading {
+    gap: 1.5rem;
   }
 }
 
